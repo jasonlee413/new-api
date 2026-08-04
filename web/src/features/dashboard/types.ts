@@ -33,6 +33,17 @@ export interface QuotaDataItem {
   quota?: number
 }
 
+export interface TokenQuotaDataItem {
+  token_id: number
+  token_name?: string
+  user_id?: number
+  username?: string
+  created_at: number
+  count?: number
+  quota?: number
+  token_used?: number
+}
+
 export interface FlowQuotaDataItem {
   user_id?: number
   username?: string
@@ -188,6 +199,19 @@ export interface DashboardFilters {
   start_timestamp?: Date
   end_timestamp?: Date
   time_granularity?: TimeGranularity
+  // Admin only: filter by a set of usernames; serialized as username=a,b
+  usernames?: string[]
+  // Available to all users: filter by a set of token (key) IDs; serialized as
+  // token_ids=1,2
+  token_ids?: number[]
+}
+
+// Lightweight token record used to populate the key-filter dropdown.
+export interface TokenFilterOption {
+  id: number
+  name: string
+  user_id?: number
+  // Only returned for admins, used to render "username / name" labels.
   username?: string
 }
 
@@ -208,6 +232,13 @@ export interface UserChartsFilters {
   timeGranularity: TimeGranularity
   selectedRange: number
   topUserLimit: number
+}
+
+export interface TokenChartsFilters {
+  timeGranularity: TimeGranularity
+  selectedRange: number
+  topTokenLimit: number
+  usernames?: string[]
 }
 
 // ============================================================================
@@ -240,15 +271,23 @@ export interface ProcessedChartData {
   spec_pie: VChartSpec
   spec_line: VChartSpec
   spec_area: VChartSpec
+  spec_token_bar: VChartSpec
+  spec_token_area: VChartSpec
   spec_model_line: VChartSpec
   spec_rank_bar: VChartSpec
   totalQuotaDisplay: string
   totalCountDisplay: string
+  totalTokensDisplay: string
 }
 
 export interface ProcessedUserChartData {
   spec_user_rank: VChartSpec
   spec_user_trend: VChartSpec
+}
+
+export interface ProcessedTokenChartData {
+  spec_token_rank: VChartSpec
+  spec_token_trend: VChartSpec
 }
 
 // ============================================================================

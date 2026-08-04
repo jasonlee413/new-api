@@ -21,6 +21,8 @@ import { api } from '@/lib/api'
 import type {
   FlowQuotaDataItem,
   QuotaDataItem,
+  TokenFilterOption,
+  TokenQuotaDataItem,
   UptimeGroupResult,
 } from './types'
 
@@ -40,6 +42,7 @@ export async function getUserQuotaDates(
     end_timestamp: number
     default_time?: string
     username?: string
+    token_ids?: string
   },
   isAdmin = false
 ) {
@@ -72,6 +75,7 @@ export async function getFlowQuotaDates(
     end_timestamp: number
     default_time?: string
     username?: string
+    token_ids?: string
   },
   isAdmin = false
 ) {
@@ -81,6 +85,70 @@ export async function getFlowQuotaDates(
     data?: FlowQuotaDataItem[]
     message?: string
   }>(endpoint, { params })
+  return res.data
+}
+
+// ----------------------------------------------------------------------------
+// Token (Key) Quota Data
+// ----------------------------------------------------------------------------
+
+// Admin: get token-level quota data, optionally filtered by usernames
+export async function getTokenQuotaData(params: {
+  start_timestamp: number
+  end_timestamp: number
+  usernames?: string[]
+}) {
+  const res = await api.get<{ success: boolean; data: TokenQuotaDataItem[] }>(
+    '/api/data/tokens',
+    {
+      params: {
+        start_timestamp: params.start_timestamp,
+        end_timestamp: params.end_timestamp,
+        ...(params.usernames &&
+          params.usernames.length > 0 && {
+            username: params.usernames.join(','),
+          }),
+      },
+    }
+  )
+  return res.data
+}
+
+// Admin: get distinct usernames that have token-level quota data
+export async function getTokenQuotaUsernames() {
+  const res = await api.get<{ success: boolean; data: string[] }>(
+    '/api/data/tokens/usernames'
+  )
+  return res.data
+}
+
+// Admin: get distinct usernames that have quota data (model analytics filter)
+export async function getQuotaUsernames() {
+  const res = await api.get<{ success: boolean; data: string[] }>(
+    '/api/data/usernames'
+  )
+  return res.data
+}
+
+// Get token options for the key filter dropdown. Normal users get their own
+// tokens; admins can search across all tokens by token name or owner username.
+export async function getTokenFilterOptions(keyword?: string) {
+  const res = await api.get<{ success: boolean; data: TokenFilterOption[] }>(
+    '/api/data/tokens/options',
+    { params: keyword ? { keyword } : {} }
+  )
+  return res.data
+}
+
+// Normal user: get own token-level quota data
+export async function getUserTokenQuotaData(params: {
+  start_timestamp: number
+  end_timestamp: number
+}) {
+  const res = await api.get<{ success: boolean; data: TokenQuotaDataItem[] }>(
+    '/api/data/tokens/self',
+    { params }
+  )
   return res.data
 }
 

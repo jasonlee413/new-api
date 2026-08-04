@@ -1,4 +1,4 @@
-{
+﻿{
   "translation": {
     "360": "360",
     "1000": "1000",
@@ -1988,6 +1988,7 @@
     "Filter by ratio type": "Lọc theo loại tỷ lệ",
     "Filter by request ID": "Lọc theo ID yêu cầu",
     "Filter by task ID": "Lọc theo ID nhiệm vụ",
+    "Filter by key name": "Lọc theo tên khóa",
     "Filter by token name": "Lọc theo tên token",
     "Filter by username": "Lọc theo tên người dùng",
     "Filter by username, name or email...": "Lọc theo tên người dùng, tên hoặc email...",
@@ -2423,6 +2424,7 @@
     "Keep-alive Ping": "Ping duy trì",
     "Keeps compatible responses more repeatable": "Giúp phản hồi tương thích dễ lặp lại hơn",
     "Key": "Khóa",
+    "Key Filter": "Bộ lọc khóa",
     "Key Fingerprint": "Vân tay khóa",
     "Key Sources": "Nguồn khóa",
     "Key Summary": "Tóm tắt khóa",
@@ -4658,6 +4660,7 @@
     "Toggle theme": "Chuyển đổi giao diện",
     "Token": "Mã thông báo",
     "Token Breakdown": "Chi tiết token",
+    "Token Consumption Analysis": "Phân tích mức tiêu thụ Token",
     "Token Endpoint": "Điểm cuối Token",
     "Token Endpoint (Optional)": "Điểm cuối Token (Tùy chọn)",
     "Token estimator": "Ước tính token",
@@ -4714,6 +4717,7 @@
     "Top models by traffic": "Mô hình có lượng truy cập cao nhất",
     "Top P": "Top P",
     "Top up balance and view billing history.": "Nạp tiền vào tài khoản và xem lịch sử thanh toán.",
+    "Top Keys": "Khóa hàng đầu",
     "Top Users": "Người dùng hàng đầu",
     "Top vendors": "Nhà cung cấp hàng đầu",
     "Top-up": "Nạp tiền",
@@ -4973,6 +4977,9 @@
     "User {{id}}": "Người dùng {{id}}",
     "User Agent": "Tác nhân người dùng",
     "User Agreement": "Thỏa thuận người dùng",
+    "Key Analytics": "Thống kê khóa",
+    "Key Consumption Ranking": "Xếp hạng tiêu thụ khóa",
+    "Key Consumption Trend": "Xu hướng tiêu thụ khóa",
     "User Analytics": "Thống kê người dùng",
     "User Consumption Ranking": "Xếp hạng tiêu thụ",
     "User Consumption Trend": "Xu hướng tiêu thụ",

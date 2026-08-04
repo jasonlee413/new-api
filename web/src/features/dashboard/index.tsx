@@ -55,6 +55,7 @@ import type {
   DashboardChartPreferences,
   DashboardFilters,
   QuotaDataItem,
+  TokenChartsFilters,
   UserChartsFilters,
 } from './types'
 
@@ -95,6 +96,12 @@ const LazyConsumptionDistributionChart = lazy(() =>
   }))
 )
 
+const LazyTokenConsumptionChart = lazy(() =>
+  import('./components/models/token-consumption-chart').then((m) => ({
+    default: m.TokenConsumptionChart,
+  }))
+)
+
 const LazyPerformanceOverview = lazy(() =>
   import('./components/models/performance-overview').then((m) => ({
     default: m.PerformanceOverview,
@@ -110,6 +117,12 @@ const LazyUserCharts = lazy(() =>
 const LazyFlowCharts = lazy(() =>
   import('./components/flow/flow-charts').then((m) => ({
     default: m.FlowCharts,
+  }))
+)
+
+const LazyTokenCharts = lazy(() =>
+  import('./components/tokens/token-charts').then((m) => ({
+    default: m.TokenCharts,
   }))
 )
 
@@ -189,6 +202,9 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   users: {
     titleKey: 'User Analytics',
   },
+  tokens: {
+    titleKey: 'Key Analytics',
+  },
 }
 
 export function Dashboard() {
@@ -216,6 +232,16 @@ export function Dashboard() {
       }
     }
   )
+  const [tokenChartsFilters, setTokenChartsFilters] =
+    useState<TokenChartsFilters>(() => {
+      const granularity = getSavedGranularity()
+      return {
+        timeGranularity: granularity,
+        selectedRange: getDefaultDays(granularity),
+        topTokenLimit: 10,
+        usernames: [],
+      }
+    })
   const [flowSensitiveVisible, setFlowSensitiveVisible] = useState(true)
 
   const handleFilterChange = useCallback((filters: DashboardFilters) => {
@@ -378,6 +404,17 @@ export function Dashboard() {
               </FadeIn>
               <FadeIn delay={0.15}>
                 <Suspense fallback={<ModelChartsFallback />}>
+                  <LazyTokenConsumptionChart
+                    data={modelData}
+                    loading={dataLoading}
+                    timeGranularity={
+                      modelFilters.time_granularity || DEFAULT_TIME_GRANULARITY
+                    }
+                  />
+                </Suspense>
+              </FadeIn>
+              <FadeIn delay={0.2}>
+                <Suspense fallback={<ModelChartsFallback />}>
                   <LazyModelCharts
                     data={modelData}
                     loading={dataLoading}
@@ -406,6 +443,16 @@ export function Dashboard() {
                 <LazyFlowCharts
                   filters={modelFilters}
                   sensitiveVisible={flowSensitiveVisible}
+                />
+              </Suspense>
+            </FadeIn>
+          )}
+          {activeSection === 'tokens' && (
+            <FadeIn>
+              <Suspense fallback={<ModelChartsFallback />}>
+                <LazyTokenCharts
+                  filters={tokenChartsFilters}
+                  onFiltersChange={setTokenChartsFilters}
                 />
               </Suspense>
             </FadeIn>
