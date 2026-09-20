@@ -17,7 +17,7 @@
 services:
   new-api:
   # image: calciumion/new-api:latest
-    image: new-api:1.4
+    image: sdk.wdyxgames.com:11111/extend/new-api:1.6
     container_name: new-api
     restart: always
     command: --log-dir /app/logs

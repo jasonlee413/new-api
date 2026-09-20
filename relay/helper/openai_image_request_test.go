@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // TestGetAndValidOpenAIImageRequestMultipartStream verifies multipart image
@@ -70,6 +71,30 @@ func TestGetAndValidOpenAIImageRequestMultipartStream(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "invalid stream value")
 	})
+}
+
+// TestGetAndValidOpenAIImageRequestExtraPassthrough guards provider-specific
+// image parameters across the copy the image relay performs before conversion:
+// dropping them sends upstream an incomplete request (Seedream rejects
+// size=auto unless layer_decomposition is forwarded alongside it).
+func TestGetAndValidOpenAIImageRequestExtraPassthrough(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations",
+		bytes.NewBufferString(`{"model":"doubao-seedream-4-0-250828","prompt":"a cat","size":"auto","layer_decomposition":true}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	req, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
+	require.NoError(t, err)
+
+	copied, err := common.DeepCopy(req)
+	require.NoError(t, err)
+
+	out, err := common.Marshal(*copied)
+	require.NoError(t, err)
+	require.True(t, gjson.GetBytes(out, "layer_decomposition").Bool())
+	require.Equal(t, "auto", gjson.GetBytes(out, "size").String())
 }
 
 // TestGetAndValidOpenAIImageRequestNBounds guards the billing invariant that
