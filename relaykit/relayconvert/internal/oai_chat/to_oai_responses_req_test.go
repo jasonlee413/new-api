@@ -84,6 +84,43 @@ func TestChatCompletionsRequestToResponsesRequestRejectsMultipleChoices(t *testi
 	assert.Contains(t, err.Error(), "n>1")
 }
 
+func TestChatCompletionsRequestToResponsesRequestDropsTemperatureForGPT5OrNewer(t *testing.T) {
+	temperature := 0.7
+	tests := []struct {
+		name        string
+		model       string
+		wantNilTemp bool
+	}{
+		{name: "gpt-5 drops temperature", model: "gpt-5", wantNilTemp: true},
+		{name: "gpt-5.1 drops temperature", model: "gpt-5.1", wantNilTemp: true},
+		{name: "gpt-5-codex drops temperature", model: "gpt-5-codex", wantNilTemp: true},
+		{name: "gpt-6 drops temperature", model: "gpt-6", wantNilTemp: true},
+		{name: "gpt-7 drops temperature", model: "gpt-7", wantNilTemp: true},
+		{name: "gpt-4o keeps temperature", model: "gpt-4o", wantNilTemp: false},
+		{name: "gpt-4.1 keeps temperature", model: "gpt-4.1", wantNilTemp: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &dto.GeneralOpenAIRequest{
+				Model:       tt.model,
+				Temperature: &temperature,
+				Messages:    []dto.Message{{Role: "user", Content: "hello"}},
+			}
+
+			got, err := ChatCompletionsRequestToResponsesRequest(req)
+			require.NoError(t, err)
+
+			if tt.wantNilTemp {
+				assert.Nil(t, got.Temperature)
+			} else {
+				require.NotNil(t, got.Temperature)
+				assert.Equal(t, temperature, *got.Temperature)
+			}
+		})
+	}
+}
+
 func assistantMessageWithTool(content string, id string, name string, args string) dto.Message {
 	msg := dto.Message{Role: "assistant", Content: content}
 	msg.SetToolCalls([]dto.ToolCallRequest{

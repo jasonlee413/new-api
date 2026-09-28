@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/samber/lo"
 )
+
+// gpt-6 及以上推理模型（gpt-6、gpt-7 ...）在 Responses API 下不支持 temperature。
+var gpt6OrNewerModelRe = regexp.MustCompile(`^gpt-([6-9]|[1-9][0-9]+)`)
 
 func normalizeChatImageURLToString(v any) any {
 	switch vv := v.(type) {
@@ -398,6 +402,12 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 			Effort:  req.ReasoningEffort,
 			Summary: "detailed",
 		}
+	}
+
+	// gpt-6 及以上推理模型在 Responses API 下不支持 temperature，剔除避免上游报错
+	// ("Unsupported parameter: 'temperature' is not supported with this model")
+	if gpt6OrNewerModelRe.MatchString(req.Model) {
+		out.Temperature = nil
 	}
 
 	return out, nil
