@@ -11,18 +11,19 @@ import (
 
 // QuotaData 柱状图数据
 type QuotaData struct {
-	Id        int    `json:"id"`
-	UserID    int    `json:"user_id" gorm:"index"`
-	Username  string `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`
-	ModelName string `json:"model_name" gorm:"index:idx_qdt_model_user_name,priority:1;size:64;default:''"`
-	CreatedAt int64  `json:"created_at" gorm:"bigint;index:idx_qdt_created_at,priority:2"`
-	UseGroup  string `json:"use_group" gorm:"index;size:64;default:''"`
-	TokenID   int    `json:"token_id" gorm:"index;default:0"`
-	ChannelID int    `json:"channel_id" gorm:"index;default:0"`
-	NodeName  string `json:"node_name" gorm:"index;size:64;default:''"`
-	TokenUsed int    `json:"token_used" gorm:"default:0"`
-	Count     int    `json:"count" gorm:"default:0"`
-	Quota     int    `json:"quota" gorm:"default:0"`
+	Id          int    `json:"id"`
+	UserID      int    `json:"user_id" gorm:"index"`
+	Username    string `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`
+	DisplayName string `json:"display_name" gorm:"-:all"` // filled in-memory, not persisted
+	ModelName   string `json:"model_name" gorm:"index:idx_qdt_model_user_name,priority:1;size:64;default:''"`
+	CreatedAt   int64  `json:"created_at" gorm:"bigint;index:idx_qdt_created_at,priority:2"`
+	UseGroup    string `json:"use_group" gorm:"index;size:64;default:''"`
+	TokenID     int    `json:"token_id" gorm:"index;default:0"`
+	ChannelID   int    `json:"channel_id" gorm:"index;default:0"`
+	NodeName    string `json:"node_name" gorm:"index;size:64;default:''"`
+	TokenUsed   int    `json:"token_used" gorm:"default:0"`
+	Count       int    `json:"count" gorm:"default:0"`
+	Quota       int    `json:"quota" gorm:"default:0"`
 }
 
 type QuotaDataLogParams struct {
@@ -174,11 +175,17 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64, tokenIds [
 func GetQuotaDataGroupByUser(startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
 	err = DB.Table("quota_data").
-		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("user_id, username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
-		Group("username, created_at").
+		Group("user_id, username, created_at").
 		Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	if err = fillQuotaUserDisplayNames(quotaDatas); err != nil {
+		return nil, err
+	}
+	return quotaDatas, nil
 }
 
 func GetAllQuotaDates(startTime int64, endTime int64, usernames []string, tokenIds []int) (quotaData []*QuotaData, err error) {
@@ -217,14 +224,15 @@ func GetDistinctQuotaUsernames() ([]string, error) {
 
 // TokenQuotaData is the result shape for per-token quota aggregation.
 type TokenQuotaData struct {
-	TokenID    int    `json:"token_id"`
-	TokenName  string `json:"token_name"`
-	UserID     int    `json:"user_id"`
-	Username   string `json:"username"`
-	CreatedAt  int64  `json:"created_at"`
-	Count      int    `json:"count"`
-	Quota      int    `json:"quota"`
-	TokenUsed  int    `json:"token_used"`
+	TokenID     int    `json:"token_id"`
+	TokenName   string `json:"token_name"`
+	UserID      int    `json:"user_id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	CreatedAt   int64  `json:"created_at"`
+	Count       int    `json:"count"`
+	Quota       int    `json:"quota"`
+	TokenUsed   int    `json:"token_used"`
 }
 
 // GetQuotaDataGroupByToken aggregates quota data grouped by token_id and created_at.
@@ -246,7 +254,13 @@ func GetQuotaDataGroupByToken(startTime int64, endTime int64, usernames []string
 	if err != nil {
 		return nil, err
 	}
-	return rows, fillTokenNames(rows)
+	if err = fillTokenNames(rows); err != nil {
+		return nil, err
+	}
+	if err = fillTokenUserDisplayNames(rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // GetDistinctQuotaTokenUsernames returns the distinct usernames that have
@@ -276,7 +290,13 @@ func GetQuotaDataByUserToken(userId int, startTime int64, endTime int64) ([]*Tok
 	if err != nil {
 		return nil, err
 	}
-	return rows, fillTokenNames(rows)
+	if err = fillTokenNames(rows); err != nil {
+		return nil, err
+	}
+	if err = fillTokenUserDisplayNames(rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // ModelQuotaData is the result shape for per-model quota aggregation of a
@@ -360,6 +380,80 @@ func fillTokenNames(rows []*TokenQuotaData) error {
 	for _, row := range rows {
 		if name := tokenNameByID[row.TokenID]; name != "" {
 			row.TokenName = name
+		}
+	}
+	return nil
+}
+
+// loadUserDisplayNames batch-loads non-empty display names keyed by user id.
+// Empty display names are omitted so callers fall back to the username.
+func loadUserDisplayNames(userIDs []int) (map[int]string, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var users []struct {
+		Id          int    `gorm:"column:id"`
+		DisplayName string `gorm:"column:display_name"`
+	}
+	if err := DB.Model(&User{}).Select("id, display_name").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	displayNameByID := make(map[int]string, len(users))
+	for _, user := range users {
+		if user.DisplayName != "" {
+			displayNameByID[user.Id] = user.DisplayName
+		}
+	}
+	return displayNameByID, nil
+}
+
+// fillQuotaUserDisplayNames attaches display names to user-level quota rows.
+func fillQuotaUserDisplayNames(rows []*QuotaData) error {
+	userIDSet := make(map[int]struct{})
+	userIDs := make([]int, 0)
+	for _, row := range rows {
+		if row.UserID == 0 {
+			continue
+		}
+		if _, ok := userIDSet[row.UserID]; ok {
+			continue
+		}
+		userIDSet[row.UserID] = struct{}{}
+		userIDs = append(userIDs, row.UserID)
+	}
+	displayNameByID, err := loadUserDisplayNames(userIDs)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if name := displayNameByID[row.UserID]; name != "" {
+			row.DisplayName = name
+		}
+	}
+	return nil
+}
+
+// fillTokenUserDisplayNames attaches display names to token-level quota rows.
+func fillTokenUserDisplayNames(rows []*TokenQuotaData) error {
+	userIDSet := make(map[int]struct{})
+	userIDs := make([]int, 0)
+	for _, row := range rows {
+		if row.UserID == 0 {
+			continue
+		}
+		if _, ok := userIDSet[row.UserID]; ok {
+			continue
+		}
+		userIDSet[row.UserID] = struct{}{}
+		userIDs = append(userIDs, row.UserID)
+	}
+	displayNameByID, err := loadUserDisplayNames(userIDs)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if name := displayNameByID[row.UserID]; name != "" {
+			row.DisplayName = name
 		}
 	}
 	return nil

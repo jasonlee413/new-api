@@ -26,6 +26,7 @@ export interface QuotaDataItem {
   id?: number
   user_id?: number
   username?: string
+  display_name?: string
   model_name?: string
   created_at: number
   token_used?: number
@@ -38,6 +39,7 @@ export interface TokenQuotaDataItem {
   token_name?: string
   user_id?: number
   username?: string
+  display_name?: string
   created_at: number
   count?: number
   quota?: number

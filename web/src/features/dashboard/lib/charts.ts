@@ -936,6 +936,18 @@ export function processUserChartData(
 
   if (!data || data.length === 0) return emptyResult
 
+  // Prefer display name over username when present, keeping the username as the
+  // stable key used for aggregation and drill-down.
+  const userDisplayMap = new Map<string, string>()
+  data.forEach((item) => {
+    const username = item.username || 'unknown'
+    if (!userDisplayMap.has(username)) {
+      userDisplayMap.set(username, item.display_name || username)
+    }
+  })
+  const userLabel = (username: string) =>
+    userDisplayMap.get(username) || username
+
   const userQuotaTotal = new Map<string, number>()
   data.forEach((item) => {
     const username = item.username || 'unknown'
@@ -952,13 +964,14 @@ export function processUserChartData(
 
   const rankValues = sorted.slice(0, limit).map(([username, quota]) => ({
     User: username,
+    UserDisplay: userLabel(username),
     rawQuota: quota,
     Usage: Number((quota / quotaPerUnit).toFixed(4)),
   }))
 
   const userColorMap = topUsers.reduce<Record<string, string>>(
     (acc, user, i) => {
-      acc[user] = USER_COLORS[i % USER_COLORS.length]
+      acc[userLabel(user)] = USER_COLORS[i % USER_COLORS.length]
       return acc
     },
     {}
@@ -982,6 +995,7 @@ export function processUserChartData(
   const trendValues: Array<{
     Time: string
     User: string
+    UserDisplay: string
     rawQuota: number
     Usage: number
   }> = []
@@ -992,6 +1006,7 @@ export function processUserChartData(
       trendValues.push({
         Time: time,
         User: user,
+        UserDisplay: userLabel(user),
         rawQuota: q,
         Usage: Number((q / quotaPerUnit).toFixed(4)),
       })
@@ -1003,8 +1018,8 @@ export function processUserChartData(
       type: 'bar',
       data: [{ id: 'userRankData', values: rankValues }],
       xField: 'rawQuota',
-      yField: 'User',
-      seriesField: 'User',
+      yField: 'UserDisplay',
+      seriesField: 'UserDisplay',
       direction: 'horizontal',
       title: {
         visible: true,
@@ -1030,7 +1045,7 @@ export function processUserChartData(
         mark: {
           content: [
             {
-              key: (datum: Record<string, unknown>) => datum?.User,
+              key: (datum: Record<string, unknown>) => datum?.UserDisplay,
               value: (datum: Record<string, unknown>) =>
                 formatVal(Number(datum?.rawQuota) || 0),
             },
@@ -1061,7 +1076,7 @@ export function processUserChartData(
       data: [{ id: 'userTrendData', values: trendValues }],
       xField: 'Time',
       yField: 'rawQuota',
-      seriesField: 'User',
+      seriesField: 'UserDisplay',
       stack: false,
       title: {
         visible: true,
@@ -1083,7 +1098,7 @@ export function processUserChartData(
         mark: {
           content: [
             {
-              key: (datum: Record<string, unknown>) => datum?.User,
+              key: (datum: Record<string, unknown>) => datum?.UserDisplay,
               value: (datum: Record<string, unknown>) =>
                 formatVal(Number(datum?.rawQuota) || 0),
             },
@@ -1092,7 +1107,7 @@ export function processUserChartData(
         dimension: {
           content: [
             {
-              key: (datum: Record<string, unknown>) => datum?.User,
+              key: (datum: Record<string, unknown>) => datum?.UserDisplay,
               value: (datum: Record<string, unknown>) =>
                 Number(datum?.rawQuota) || 0,
             },
@@ -1157,8 +1172,10 @@ function resolveTokenLabel(
   item: TokenQuotaDataItem,
   deletedLabel: string
 ): string {
-  if (item.token_name) return item.token_name
-  return `${deletedLabel} (${item.token_id})`
+  const ownerLabel = item.display_name || item.username || ''
+  const tokenLabel = item.token_name || `${deletedLabel} (${item.token_id})`
+  if (ownerLabel) return `${ownerLabel} / ${tokenLabel}`
+  return tokenLabel
 }
 
 export function processTokenChartData(

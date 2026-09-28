@@ -136,7 +136,7 @@ describe('log cost display', () => {
     await unmountCost(rendered)
   })
 
-  test('preserves the subscription badge and adds the same legacy surcharge marker', async () => {
+  test('shows the cost and subscription marker together for subscription logs', async () => {
     const rendered = await renderCost({
       quota: 5000,
       other: {
@@ -147,6 +147,12 @@ describe('log cost display', () => {
       },
     })
 
+    assert.equal(
+      normalizedText(rendered.container.textContent).includes(
+        normalizedText(formatLogQuota(5000))
+      ),
+      true
+    )
     assert.equal(rendered.container.textContent?.includes('Subscription'), true)
     assert.ok(
       rendered.container.querySelector('[data-tool-surcharge-indicator="true"]')
