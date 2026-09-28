@@ -51,7 +51,7 @@ export async function createPlan(
 export async function updatePlan(
   id: number,
   data: PlanPayload
-): Promise<ApiResponse<PlanRecord>> {
+): Promise<ApiResponse<{ synced_subscriptions?: number }>> {
   const res = await api.put(`/api/subscription/admin/plans/${id}`, data)
   return res.data
 }

@@ -4429,6 +4429,7 @@
     "Sync this model with official upstream": "Синхронизировать эту модель с официальным upstream",
     "Sync Upstream": "Синхронизировать Upstream",
     "Sync Upstream Models": "Синхронизировать модели Upstream",
+    "Synced {{count}} active subscriptions": "Синхронизировано активных подписок: {{count}}",
     "Synced upstream models": "Вышестоящие модели синхронизированы",
     "Synchronize models and vendors from an upstream source": "Синхронизировать модели и поставщиков из upstream источника",
     "Syncing prices, please wait...": "Синхронизация цен, подождите...",

@@ -161,7 +161,14 @@ export function SubscriptionsMutateDrawer({
       if (isEdit && currentRow?.plan?.id) {
         const res = await updatePlan(currentRow.plan.id, payload)
         if (res.success) {
-          toast.success(t('Update succeeded'))
+          const synced = res.data?.synced_subscriptions
+          if (synced && synced > 0) {
+            toast.success(
+              t('Synced {{count}} active subscriptions', { count: synced })
+            )
+          } else {
+            toast.success(t('Update succeeded'))
+          }
           onOpenChange(false)
           triggerRefresh()
         }

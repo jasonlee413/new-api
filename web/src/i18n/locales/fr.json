@@ -4429,6 +4429,7 @@
     "Sync this model with official upstream": "Synchroniser ce modèle avec la source amont officielle",
     "Sync Upstream": "Synchroniser l'amont",
     "Sync Upstream Models": "Synchroniser les modèles amont",
+    "Synced {{count}} active subscriptions": "{{count}} abonnements actifs synchronisés",
     "Synced upstream models": "Modèles en amont synchronisés",
     "Synchronize models and vendors from an upstream source": "Synchroniser les modèles et les fournisseurs à partir d'une source amont",
     "Syncing prices, please wait...": "Synchronisation des prix, veuillez patienter...",

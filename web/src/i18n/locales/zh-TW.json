@@ -4429,6 +4429,7 @@
     "Sync this model with official upstream": "將此模型與官方上游同步",
     "Sync Upstream": "同步上游",
     "Sync Upstream Models": "同步上游模型",
+    "Synced {{count}} active subscriptions": "已同步 {{count}} 個有效訂閱",
     "Synced upstream models": "同步上游模型",
     "Synchronize models and vendors from an upstream source": "從上游源同步模型和供應商",
     "Syncing prices, please wait...": "正在同步價格，請稍候...",

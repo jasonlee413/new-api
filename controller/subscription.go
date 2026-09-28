@@ -322,6 +322,8 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 
+	now := model.GetDBTimestamp()
+	syncedCount := 0
 	err = model.DB.Transaction(func(tx *gorm.DB) error {
 		// update plan (allow zero values updates with map)
 		updateMap := map[string]interface{}{
@@ -355,6 +357,11 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		if err := tx.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Updates(updateMap).Error; err != nil {
 			return err
 		}
+		var syncErr error
+		syncedCount, syncErr = model.SyncPlanQuotaToActiveSubscriptionsTx(tx, id, req.Plan.TotalAmount, now)
+		if syncErr != nil {
+			return syncErr
+		}
 		return nil
 	})
 	if err != nil {
@@ -362,7 +369,14 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	model.InvalidateSubscriptionPlanCache(id)
-	common.ApiSuccess(c, nil)
+	if syncedCount > 0 {
+		recordManageAudit(c, "subscription.plan_quota_sync", map[string]interface{}{
+			"plan_id":              id,
+			"total_amount":         req.Plan.TotalAmount,
+			"synced_subscriptions": syncedCount,
+		})
+	}
+	common.ApiSuccess(c, gin.H{"synced_subscriptions": syncedCount})
 }
 
 type AdminUpdateSubscriptionPlanStatusRequest struct {

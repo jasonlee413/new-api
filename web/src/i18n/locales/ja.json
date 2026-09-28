@@ -4429,6 +4429,7 @@
     "Sync this model with official upstream": "このモデルを公式アップストリームと同期",
     "Sync Upstream": "アップストリームを同期",
     "Sync Upstream Models": "アップストリームモデルを同期",
+    "Synced {{count}} active subscriptions": "{{count}} 件の有効なサブスクリプションを同期しました",
     "Synced upstream models": "上流モデルを同期しました",
     "Synchronize models and vendors from an upstream source": "アップストリームソースからモデルとベンダーを同期",
     "Syncing prices, please wait...": "価格を同期中、しばらくお待ちください...",
