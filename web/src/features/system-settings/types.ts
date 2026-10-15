@@ -382,6 +382,9 @@ export type SecuritySettings = {
   'fetch_setting.allowed_ports': number[]
   'fetch_setting.apply_ip_filter_for_domain': boolean
   'token_setting.max_user_tokens': number
+  'token_setting.quota_reset_enabled': boolean
+  'token_setting.quota_reset_period': string
+  'token_setting.quota_reset_last_time': number
 }
 
 export type UpstreamChannel = {

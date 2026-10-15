@@ -311,7 +311,22 @@ func migrateDB() error {
 			return err
 		}
 	}
+	if err := backfillTokenQuotaLimit(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// backfillTokenQuotaLimit 幂等回填存量令牌的周期额度上限：
+// 对 quota_limit=0、非无限额度且 remain_quota>0 的令牌，把上限初始化为当前剩余额度。
+// 每次启动都会执行，但只更新尚未设置上限的行，重复执行结果不变。
+func backfillTokenQuotaLimit() error {
+	res := DB.Model(&Token{}).
+		Where("quota_limit = 0 AND unlimited_quota = ? AND remain_quota > 0", false).
+		Updates(map[string]interface{}{
+			"quota_limit": gorm.Expr("remain_quota"),
+		})
+	return res.Error
 }
 
 func migrateDBFast() error {

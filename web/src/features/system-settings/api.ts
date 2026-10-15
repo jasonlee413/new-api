@@ -46,6 +46,17 @@ export async function updateSystemOption(request: UpdateOptionRequest) {
   return res.data
 }
 
+export type TokenQuotaResetResponse = {
+  success: boolean
+  message?: string
+  data?: { reset_count: number }
+}
+
+export async function resetTokenQuota() {
+  const res = await api.post<TokenQuotaResetResponse>('/api/token/quota/reset')
+  return res.data
+}
+
 export async function confirmPaymentCompliance() {
   const res = await api.post<ConfirmPaymentComplianceResponse>(
     '/api/option/payment_compliance',

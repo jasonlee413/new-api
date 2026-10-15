@@ -269,6 +269,12 @@ export const STATIC_I18N_KEYS = [
   'Weekly',
   'Monthly',
 
+  // API Key quota reset (dynamic labelKey + section title)
+  'API Key Quota Reset',
+  'Never',
+  'Quarterly',
+  'Yearly',
+
   // CC Switch dialog
   'Import to CC Switch',
   'Open CC Switch',
