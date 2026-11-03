@@ -99,35 +99,22 @@ function nonnegativePriceLiteral(node: ExpressionNode): number | null {
   return null
 }
 
-function tokenTier(
-  node: ExpressionNode,
-  conditions: TokenTierCondition[]
-): TokenTier | null {
-  if (
-    node.kind !== 'call' ||
-    node.name !== 'tier' ||
-    node.args[0]?.kind !== 'literal' ||
-    typeof node.args[0].value !== 'string'
-  ) {
-    return null
-  }
+type TokenTierBody = Pick<
+  TokenTier,
+  'prices' | 'billingUnit' | 'fixedPrice'
+>
+
+function tokenTierBody(body: ExpressionNode): TokenTierBody | null {
   const prices: TokenTier['prices'] = {}
-  const body = node.args[1]
   if (
     body.kind === 'call' &&
     body.name === 'fixed' &&
-    body.args[0].kind === 'literal' &&
+    body.args[0]?.kind === 'literal' &&
     typeof body.args[0].value === 'number'
   ) {
-    return {
-      label: node.args[0].value,
-      conditions,
-      prices,
-      billingUnit: 'request',
-      fixedPrice: body.args[0].value,
-    }
+    return { prices, billingUnit: 'request', fixedPrice: body.args[0].value }
   }
-  for (const term of flattenBinary(node.args[1], '+')) {
+  for (const term of flattenBinary(body, '+')) {
     if (term.kind !== 'binary' || term.operator !== '*') {
       return null
     }
@@ -178,7 +165,31 @@ function tokenTier(
     prices[variable] = price
   }
   if (Object.keys(prices).length === 0) return null
-  return { label: node.args[0].value, conditions, prices }
+  return { prices }
+}
+
+function tokenTier(
+  node: ExpressionNode,
+  conditions: TokenTierCondition[]
+): TokenTier | null {
+  if (
+    node.kind !== 'call' ||
+    node.name !== 'tier' ||
+    node.args[0]?.kind !== 'literal' ||
+    typeof node.args[0].value !== 'string'
+  ) {
+    return null
+  }
+  const body = tokenTierBody(node.args[1])
+  if (!body) return null
+  return { label: node.args[0].value, conditions, ...body }
+}
+
+/** A bare linear token sum (`p*2 + c*8 + cr*0.2`) prices exactly one implicit tier. */
+export function readFlatTokenTier(node: ExpressionNode): TokenTier | null {
+  const body = tokenTierBody(node)
+  if (!body) return null
+  return { label: '', conditions: [], ...body }
 }
 
 /** Legacy token summary contract: ordered linear chain, never a minimum or partial price extraction. */

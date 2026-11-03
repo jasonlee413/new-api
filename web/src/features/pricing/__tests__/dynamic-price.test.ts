@@ -92,6 +92,39 @@ describe('expression price summaries', () => {
     expect(free?.primaryEntries).toHaveLength(1)
     expect(free?.primaryEntries[0].value).toBe(0)
   })
+
+  test('reads a bare linear token expression as a single priced tier', () => {
+    const summary = getDynamicPricingSummary(
+      pricingModel({
+        billing_mode: 'tiered_expr',
+        billing_expr: 'p*14.4 + c*72 + cr*1.44 + cc*18 + cc1h*28.8',
+      }),
+      { tokenUnit: 'M' }
+    )
+    expect(summary?.isSpecialExpression).toBe(false)
+    expect(summary?.tiers).toHaveLength(1)
+    expect(summary?.primaryEntries.map((entry) => entry.value)).toEqual([
+      14.4, 72,
+    ])
+    expect(summary?.secondaryEntries.map((entry) => entry.field)).toEqual([
+      'cacheReadPrice',
+      'cacheCreatePrice',
+      'cacheCreate1hPrice',
+    ])
+
+    const tiers = parseTiersFromExpr('p*0 + c*16')
+    expect(tiers).toHaveLength(1)
+    expect(tiers[0].inputPrice).toBe(0)
+    expect(tiers[0].outputPrice).toBe(16)
+
+    // 不能等价成单价的结构保持公式兜底
+    expect(parseTiersFromExpr('p*1 + min(c*2, 5)')).toEqual([])
+    expect(
+      parseTiersFromExpr(
+        'len < 10 ? tier("a", p*1 + c*2) : tier("b", p*3 + c*4)'
+      ).map((tier) => tier.label)
+    ).toEqual(['a', 'b'])
+  })
   const timeExpression =
     'weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5 && ((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18)) ? tier("peak", p * 3 + cr * 0.1 + c * 9) : tier("off_peak", p * 1.5 + cr * 0.05 + c * 4.5)'
 

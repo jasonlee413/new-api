@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createContext, useContext } from 'react'
 
-import { BILLING_PRICING_VARS, splitBillingExprAndRequestRules } from '@/features/pricing/lib/billing-expr'
+import { formatConditionSummary } from '@/features/pricing/components/dynamic-pricing-breakdown'
+import {
+  BILLING_PRICING_VARS,
+  parseTiersFromExpr,
+  splitBillingExprAndRequestRules,
+  type TierCondition,
+} from '@/features/pricing/lib/billing-expr'
 import { tryParseVisualConfig } from '@/features/pricing/lib/tier-expr'
 
 import type { PricingSyncValues } from '../types'
@@ -127,30 +133,68 @@ export function getSyncPriceLines(
   return lines
 }
 
+function syncTierPriceLines(
+  tier: Record<string, unknown>,
+  fields: ReadonlyArray<{ tierField: string | null; shortLabel: string }>,
+  t: (key: string) => string
+): Array<{ label: string; value: string }> {
+  const lines = fields.flatMap((field) => {
+    if (field.tierField == null) return []
+    const value = Number(tier[field.tierField])
+    if (!Number.isFinite(value)) return []
+    return [{ label: t(field.shortLabel), value: `$${formatPricingNumber(value)}` }]
+  })
+  if (lines.length === 0 && typeof tier.fixedPrice === 'number') {
+    return [
+      { label: t('Per-request'), value: `$${formatPricingNumber(tier.fixedPrice)}` },
+    ]
+  }
+  return lines
+}
+
 export function getSyncExpressionPricing(expression: string, t: (key: string) => string) {
   const { billingExpr, requestRuleExpr } = splitBillingExprAndRequestRules(expression)
   const config = tryParseVisualConfig(billingExpr)
-  if (!config) return null
-  // Do not turn malformed or overflowing upstream numbers into free prices.
-  const body = billingExpr.replace(/"(?:\\.|[^"\\])*"/g, '')
-  for (const match of body.matchAll(/\*\s*([+\-\d.eE]+)/g)) {
-    if (!Number.isFinite(Number(match[1])) || Number(match[1]) < 0) return null
+  const priceFields = BILLING_PRICING_VARS.filter((field) => field.tierField)
+  if (config) {
+    // Do not turn malformed or overflowing upstream numbers into free prices.
+    const body = billingExpr.replaceAll(/"(?:\\.|[^"\\])*"/g, '')
+    for (const match of body.matchAll(/\*\s*([+\-\d.eE]+)/g)) {
+      if (!Number.isFinite(Number(match[1])) || Number(match[1]) < 0) return null
+    }
+    const fields = priceFields.filter((field) =>
+      new RegExp(`\\b${field.key}\\s*\\*`).test(body)
+    )
+    return {
+      requestRuleExpr,
+      tiers: config.tiers.map((tier) => ({
+        label: tier.label,
+        condition: formatConditionSummary(
+          tier.conditions as TierCondition[],
+          t
+        ),
+        lines: syncTierPriceLines(
+          tier as unknown as Record<string, unknown>,
+          fields,
+          t
+        ),
+      })),
+    }
   }
-  const fields = BILLING_PRICING_VARS.filter((field) =>
-    field.tierField && new RegExp(`\\b${field.key}\\s*\\*`).test(body)
-  )
-  const conditionLabels = { p: t('Input tokens'), c: t('Output tokens'), len: t('Length') }
+  const tiers = parseTiersFromExpr(billingExpr)
+  if (tiers.length === 0) return null
+  // ParsedTier carries camelCase price fields (inputPrice, cacheReadPrice...),
+  // not the visual-config unit_cost names.
+  const parsedFields = priceFields.map((field) => ({
+    tierField: field.field,
+    shortLabel: field.shortLabel,
+  }))
   return {
     requestRuleExpr,
-    tiers: config.tiers.map((tier) => ({
+    tiers: tiers.map((tier) => ({
       label: tier.label,
-      condition: tier.conditions.map((condition) =>
-        `${conditionLabels[condition.var]} ${condition.op} ${Number(condition.value).toLocaleString()}`
-      ).join(' ∧ '),
-      lines: fields.map((field) => ({
-        label: t(field.shortLabel),
-        value: `$${formatPricingNumber(Number(tier[field.tierField!]))}`,
-      })),
+      condition: formatConditionSummary(tier.conditions, t),
+      lines: syncTierPriceLines(tier, parsedFields, t),
     })),
   }
 }

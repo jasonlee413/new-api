@@ -17,8 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckSquare, RefreshCcw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CheckSquare, RefreshCcw, Upload } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -38,11 +45,16 @@ import {
   createServerError,
 } from '@/lib/server-error-message'
 
-import { fetchUpstreamRatios, getUpstreamChannels } from '../api'
+import {
+  fetchUpstreamRatios,
+  getUpstreamChannels,
+  uploadPricingCSV,
+} from '../api'
 import type {
   DifferencesMap,
   PricingSyncModels,
   PricingSyncValues,
+  RatioType,
   UpstreamChannel,
   UpstreamConfig,
 } from '../types'
@@ -74,6 +86,9 @@ function getDefaultEndpointForChannel(channel: UpstreamChannel): string {
   if (channel.type === OPENROUTER_CHANNEL_TYPE) return OPENROUTER_ENDPOINT
   return DEFAULT_ENDPOINT
 }
+
+// 与后端 controller/ratio_sync_csv.go 的 csvImportChannelName 保持一致。
+const CSV_IMPORT_SOURCE = 'CSV/Excel 文件导入'
 
 export function UpstreamRatioSync() {
   const { t } = useTranslation()
@@ -205,6 +220,95 @@ export function UpstreamRatioSync() {
     onError: (error: Error) =>
       handleServerError(error, t('Failed to sync prices')),
   })
+  const csvFileInputRef = useRef<HTMLInputElement>(null)
+  const csvUploadMutation = useMutation({
+    mutationFn: uploadPricingCSV,
+    onMutate: () => {
+      setPrices({})
+      setDifferences({})
+      setSelectedSources({})
+      fetchMutation.reset()
+      syncMutation.reset()
+      setPricingBaseline(null)
+      setLoadingBaseline(true)
+    },
+    onSuccess: async (data) => {
+      if (!data.success) {
+        toast.error(data.message || t('Failed to parse pricing file'))
+        return
+      }
+      const {
+        differences: diffs,
+        skipped_models: skippedModels,
+        parse_issues: parseIssues,
+      } = data.data
+      // fetch_csv 只返回 differences（按 ratioType 分组），这里换算成表格
+      // 需要的 prices 结构，把 CSV 当成一个定价来源展示。
+      const csvPrices: PricingSyncModels = {}
+      for (const [model, byType] of Object.entries(diffs)) {
+        const current: PricingSyncValues = {}
+        const candidate: PricingSyncValues = {}
+        for (const [field, difference] of Object.entries(byType)) {
+          const value = difference.upstreams[CSV_IMPORT_SOURCE]
+          if (value === undefined || value === 'same') continue
+          if (difference.current !== null) {
+            current[field as RatioType] = difference.current
+          }
+          candidate[field as RatioType] = value
+        }
+        if (Object.keys(candidate).length) {
+          csvPrices[model] = {
+            current,
+            upstreams: { [CSV_IMPORT_SOURCE]: candidate },
+          }
+        }
+      }
+      setDifferences(diffs)
+      setPrices(csvPrices)
+      if (skippedModels?.length) {
+        toast.warning(
+          t('Skipped {{count}} models that are not available in any enabled channel', {
+            count: skippedModels.length,
+          })
+        )
+      }
+      if (parseIssues?.length) {
+        toast.warning(
+          t('{{count}} models have price rows that need attention', {
+            count: parseIssues.length,
+          })
+        )
+      }
+      if (Object.keys(csvPrices).length) {
+        toast.success(t('Pricing file parsed successfully'))
+      } else {
+        toast.success(t('No price differences found'))
+      }
+      try {
+        setPricingBaseline(await getModelPricing())
+      } catch (error) {
+        handleServerError(error, t('Reload pricing'))
+      }
+    },
+    onError: (error: Error) =>
+      handleServerError(error, t('Failed to parse pricing file')),
+    onSettled: () => setLoadingBaseline(false),
+  })
+  const handleCSVUploadClick = () => {
+    csvFileInputRef.current?.click()
+  }
+  const handleCSVFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    const name = file.name.toLowerCase()
+    if (!name.endsWith('.csv') && !name.endsWith('.xlsx')) {
+      toast.error(t('Only .csv and .xlsx files are supported'))
+      event.target.value = ''
+      return
+    }
+    csvUploadMutation.mutate(file)
+    event.target.value = ''
+  }
   const handleConfirmChannelSelection = async (selectedIds: number[]) => {
     const selected = channels.filter((channel) =>
       selectedIds.includes(channel.id)
@@ -279,7 +383,10 @@ export function UpstreamRatioSync() {
     setConflictDialogOpen(true)
   }
   const isLoading =
-    loadingBaseline || fetchMutation.isPending || syncMutation.isPending
+    loadingBaseline ||
+    fetchMutation.isPending ||
+    syncMutation.isPending ||
+    csvUploadMutation.isPending
   return (
     <div className='flex h-full min-h-0 flex-col gap-3'>
       <div className='min-h-0 flex-1'>
@@ -300,14 +407,31 @@ export function UpstreamRatioSync() {
         ) : (
           <UpstreamRatioSyncTable
             toolbar={
-              <Button
-                variant='outline'
-                onClick={() => setChannelDialogOpen(true)}
-                disabled={isLoading}
-              >
-                <RefreshCcw className='size-4' aria-hidden />
-                {t('Select price sources')}
-              </Button>
+              <>
+                <Button
+                  variant='outline'
+                  onClick={() => setChannelDialogOpen(true)}
+                  disabled={isLoading}
+                >
+                  <RefreshCcw className='size-4' aria-hidden />
+                  {t('Select price sources')}
+                </Button>
+                <Button
+                  variant='outline'
+                  onClick={handleCSVUploadClick}
+                  disabled={isLoading}
+                >
+                  <Upload className='size-4' aria-hidden />
+                  {t('Upload CSV/Excel')}
+                </Button>
+                <input
+                  ref={csvFileInputRef}
+                  type='file'
+                  accept='.csv,.xlsx'
+                  className='hidden'
+                  onChange={handleCSVFileChange}
+                />
+              </>
             }
             prices={prices}
             differences={differences}

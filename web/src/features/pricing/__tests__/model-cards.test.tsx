@@ -129,14 +129,16 @@ describe('model cards', () => {
         'hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12 ? tier("peak", p * 3 + c * 9) : tier("off_peak", p * 1.5 + c * 4.5)',
     })
     render(<ModelCard model={model} onClick={vi.fn()} tokenUnit='M' />)
-    expect(screen.getByText('Current period price')).toBeVisible()
+    expect(screen.getByText('peak')).toBeVisible()
+    expect(screen.getByText('off_peak')).toBeVisible()
+    expect(screen.getByText('$3')).toBeVisible()
     expect(screen.getByText('$1.5')).toBeVisible()
     act(() => vi.advanceTimersByTime(1000))
-    expect(screen.getByText('$3')).toBeVisible()
     act(() => {
       vi.setSystemTime(new Date('2026-09-07T12:00:00+08:00'))
       fireEvent(document, new Event('visibilitychange'))
     })
+    expect(screen.getByText('peak')).toBeVisible()
     expect(screen.getByText('$1.5')).toBeVisible()
   })
 
@@ -170,7 +172,9 @@ describe('model cards', () => {
     })
     expect(statusStrip).toHaveTextContent('—')
     expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
-    expect(screen.getByText('No description available.')).toBeVisible()
+    expect(
+      screen.queryByText('No description available.')
+    ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
   })
 
@@ -431,7 +435,7 @@ describe('model cards', () => {
     expect(screen.getByText('Output').parentElement).toHaveTextContent(
       /\$0.6\s*\/\s*1M/
     )
-    expect(screen.getByText('Cache Read').parentElement).toHaveTextContent(
+    expect(screen.getByText('Cached').parentElement).toHaveTextContent(
       /\$0.003\s*\/\s*1M/
     )
   })
@@ -470,7 +474,7 @@ describe('model cards', () => {
         selectedGroup='default'
       />
     )
-    expect(screen.getByText('Cache Read').parentElement).toHaveTextContent(
+    expect(screen.getByText('Cached').parentElement).toHaveTextContent(
       /\$0.5\s*\/\s*1M/
     )
   })

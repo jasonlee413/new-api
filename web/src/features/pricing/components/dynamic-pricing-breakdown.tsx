@@ -39,6 +39,7 @@ import {
   splitBillingExprAndRequestRules,
   tryParseRequestRuleExpr,
   type ParsedTaskTier,
+  type ParsedTimePeriod,
   type ParsedTier,
   type RequestCondition,
   type RequestRuleGroup,
@@ -126,7 +127,7 @@ function breakdownPriceFieldLabel(
 const VAR_LABELS: Record<string, string> = {
   p: 'Input',
   c: 'Output',
-  len: 'Full input length',
+  len: 'length',
 }
 const OP_LABELS: Record<string, string> = {
   '<': '<',
@@ -223,7 +224,12 @@ function formatBreakdownPrice(
 }
 
 export function formatTimeSummary(
-  tier: ParsedTier,
+  tier: {
+    timePeriods?: ParsedTimePeriod[]
+    timeFallback?: boolean
+    timeZone?: string
+    [key: string]: unknown
+  },
   t: (key: string) => string,
   showTimezone = false
 ): string {
