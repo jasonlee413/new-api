@@ -41,6 +41,10 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
+	if !plan.IsVisibleToGroup(c.GetString("group")) {
+		common.ApiErrorMsg(c, "当前分组不可购买该套餐")
+		return
+	}
 	if plan.PriceAmount < 0.01 {
 		common.ApiErrorT(c, "Plan amount is too low")
 		return

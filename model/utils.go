@@ -40,6 +40,16 @@ func InitBatchUpdater() {
 	})
 }
 
+// FlushBatchUpdate 立即执行一次批量更新落库，供令牌额度周期重置前调用，
+// 避免尚未落库的额度增量在重置后被写回、覆盖新周期的额度。
+// 未启用批量更新时为空操作。
+func FlushBatchUpdate() {
+	if !common.BatchUpdateEnabled {
+		return
+	}
+	batchUpdate()
+}
+
 func addNewRecord(type_ int, id int, value int) {
 	batchUpdateLocks[type_].Lock()
 	defer batchUpdateLocks[type_].Unlock()

@@ -555,6 +555,45 @@ func TestUpdateTokenMasksKeyInResponse(t *testing.T) {
 	}
 }
 
+func TestUpdateTokenPersistsLimitedQuota(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	token := seedToken(t, db, 1, "limited-token", "abcd1234efgh5678")
+
+	body := map[string]any{
+		"id":                   token.Id,
+		"name":                 "limited-token",
+		"expired_time":         -1,
+		"remain_quota":         5000,
+		"unlimited_quota":      false,
+		"model_limits_enabled": false,
+		"model_limits":         "",
+		"group":                "default",
+		"cross_group_retry":    false,
+	}
+
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, 1)
+	UpdateToken(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	if !response.Success {
+		t.Fatalf("expected success response, got message: %s", response.Message)
+	}
+
+	var reloaded model.Token
+	if err := db.Where("id = ?", token.Id).First(&reloaded).Error; err != nil {
+		t.Fatalf("failed to reload token: %v", err)
+	}
+	if reloaded.UnlimitedQuota {
+		t.Fatalf("expected unlimited_quota to be false after update")
+	}
+	if reloaded.RemainQuota != 5000 {
+		t.Fatalf("expected remain_quota 5000, got %d", reloaded.RemainQuota)
+	}
+	if reloaded.QuotaLimit != 5000 {
+		t.Fatalf("expected quota_limit 5000, got %d", reloaded.QuotaLimit)
+	}
+}
+
 func TestGetTokenKeyRequiresOwnershipAndReturnsFullKey(t *testing.T) {
 	db := setupTokenControllerTestDB(t)
 	token := seedToken(t, db, 1, "owned-token", "owner1234token5678")

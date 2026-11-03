@@ -40,6 +40,10 @@ func SubscriptionRequestWaffoPancakePay(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
+	if !plan.IsVisibleToGroup(c.GetString("group")) {
+		common.ApiErrorMsg(c, "当前分组不可购买该套餐")
+		return
+	}
 	if strings.TrimSpace(plan.WaffoPancakeProductId) == "" {
 		common.ApiErrorT(c, "WaffoPancakeProductId is not configured for this plan")
 		return

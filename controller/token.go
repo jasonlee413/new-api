@@ -347,6 +347,10 @@ func AddToken(c *gin.Context) {
 		common.SysLog(common.LogText("failed to generate token key: %s", err.Error()))
 		return
 	}
+	quotaLimit := 0
+	if !token.UnlimitedQuota {
+		quotaLimit = token.RemainQuota
+	}
 	cleanToken := model.Token{
 		UserId:             c.GetInt("id"),
 		Name:               token.Name,
@@ -355,6 +359,7 @@ func AddToken(c *gin.Context) {
 		AccessedTime:       common.GetTimestamp(),
 		ExpiredTime:        token.ExpiredTime,
 		RemainQuota:        token.RemainQuota,
+		QuotaLimit:         quotaLimit,
 		UnlimitedQuota:     token.UnlimitedQuota,
 		ModelLimitsEnabled: token.ModelLimitsEnabled,
 		ModelLimits:        token.ModelLimits,
@@ -453,6 +458,10 @@ func UpdateToken(c *gin.Context) {
 		cleanToken.ExpiredTime = token.ExpiredTime
 		cleanToken.RemainQuota = token.RemainQuota
 		cleanToken.UnlimitedQuota = token.UnlimitedQuota
+		cleanToken.QuotaLimit = 0
+		if !token.UnlimitedQuota {
+			cleanToken.QuotaLimit = token.RemainQuota
+		}
 		cleanToken.ModelLimitsEnabled = token.ModelLimitsEnabled
 		cleanToken.ModelLimits = token.ModelLimits
 		cleanToken.AllowIps = token.AllowIps
@@ -572,4 +581,13 @@ func GetTokenKeysBatch(c *gin.Context) {
 	params["returned_ids"] = returnedIDs
 	common.SetContextKey(c, constant.ContextKeyTokenAuditSucceeded, true)
 	common.ApiSuccess(c, gin.H{"keys": keysMap})
+}
+
+func ResetTokenQuota(c *gin.Context) {
+	count, err := service.ResetTokenQuotaNow()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"reset_count": count})
 }

@@ -410,6 +410,9 @@ export type SecuritySettings = {
   'fetch_setting.allowed_ports': number[]
   'fetch_setting.apply_ip_filter_for_domain': boolean
   'token_setting.max_user_tokens': number
+  'token_setting.quota_reset_enabled': boolean
+  'token_setting.quota_reset_period': string
+  'token_setting.quota_reset_last_time': number
 }
 
 export type UpstreamChannel = {
@@ -473,6 +476,16 @@ export type TestResult = {
   error?: string
 }
 
+export type DisplayPriceLine = {
+  label: string
+  value: string
+}
+
+export type ModelParseIssue = {
+  model: string
+  reasons: string[]
+}
+
 export type UpstreamRatiosResponse = {
   success: boolean
   message: string
@@ -480,5 +493,11 @@ export type UpstreamRatiosResponse = {
     differences: DifferencesMap
     prices: PricingSyncModels
     test_results: TestResult[]
+    skipped_models?: string[]
+    display_prices?: Record<
+      string,
+      Record<string, string | DisplayPriceLine[]>
+    >
+    parse_issues?: ModelParseIssue[]
   }
 }

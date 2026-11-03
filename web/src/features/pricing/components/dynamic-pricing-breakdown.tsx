@@ -154,7 +154,7 @@ function formatTokenHint(value: string | number): string {
   return String(n)
 }
 
-function formatConditionSummary(
+export function formatConditionSummary(
   conditions: TierCondition[],
   t: (key: string) => string
 ): string {
@@ -220,6 +220,28 @@ function formatBreakdownPrice(
   if (field.unit === 'request') return `${amount}/${t('request')}`
   if (field.unit === 'image') return `${amount}/${t('image')}`
   return amount
+}
+
+export function formatTimeSummary(
+  tier: ParsedTier,
+  t: (key: string) => string,
+  showTimezone = false
+): string {
+  const periods = tier.timePeriods
+  if (periods && periods.length > 0) {
+    const text = periods
+      .map(
+        (p) =>
+          `${p.start}~${p.end}${p.crossMidnight ? `(${t('next day')})` : ''}`
+      )
+      .join('、')
+    return showTimezone ? `${text} (${periods[0].timezone})` : text
+  }
+  if (tier.timeFallback) {
+    const label = t('Other hours')
+    return showTimezone && tier.timeZone ? `${label} (${tier.timeZone})` : label
+  }
+  return ''
 }
 
 function describeCondition(
@@ -495,6 +517,7 @@ export function DynamicPricingBreakdown({
                 i18n.language,
                 tiers.length
               )
+              const timeSummary = formatTimeSummary(tier, t)
               const isMatched = isBreakdownTierMatched(
                 tier,
                 tiers,
@@ -536,6 +559,11 @@ export function DynamicPricingBreakdown({
                   {condSummary && (
                     <div className='text-muted-foreground mb-1.5 text-xs'>
                       {condSummary}
+                    </div>
+                  )}
+                  {timeSummary && (
+                    <div className='text-muted-foreground mb-1.5 text-xs'>
+                      {timeSummary}
                     </div>
                   )}
                   <div
@@ -624,6 +652,7 @@ export function DynamicPricingBreakdown({
                     i18n.language,
                     tiers.length
                   )
+                  const timeSummary = formatTimeSummary(tier, t)
                   const isMatched = isBreakdownTierMatched(
                     tier,
                     tiers,
@@ -655,6 +684,11 @@ export function DynamicPricingBreakdown({
                       {condSummary && (
                         <div className='text-muted-foreground mt-1 text-xs'>
                           {condSummary}
+                        </div>
+                      )}
+                      {timeSummary && (
+                        <div className='text-muted-foreground mt-1 text-xs'>
+                          {timeSummary}
                         </div>
                       )}
                     </>

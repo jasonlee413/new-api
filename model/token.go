@@ -26,6 +26,7 @@ type Token struct {
 	ModelLimits        string         `json:"model_limits" gorm:"type:text"`
 	AllowIps           *string        `json:"allow_ips" gorm:"default:''"`
 	UsedQuota          int            `json:"used_quota" gorm:"default:0"` // used quota
+	QuotaLimit         int            `json:"quota_limit" gorm:"default:0"` // 周期额度上限，配额周期重置时 remain_quota 恢复为该值；0 表示不参与重置
 	Group              string         `json:"group" gorm:"default:''"`
 	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
 	AutoGroups         string         `json:"-" gorm:"type:text"`
@@ -314,7 +315,7 @@ func (token *Token) Update() (err error) {
 	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
 		common.SysLog(common.LogText("failed to invalidate token cache before update: %s", cacheErr.Error()))
 	}
-	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
+	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "quota_limit", "unlimited_quota",
 		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
 		"allow_user_quota_query").Updates(token).Error
 }
@@ -515,4 +516,90 @@ func invalidateTokensCache(tokens []Token) error {
 		}
 	}
 	return firstErr
+}
+
+// dashboard key-filter dropdown.
+type TokenFilterOption struct {
+	Id       int    `json:"id"`
+	Name     string `json:"name"`
+	UserId   int    `json:"user_id,omitempty"`
+	Username string `json:"username,omitempty"` // only filled for admins
+}
+
+const tokenFilterOptionHardLimit = 100
+
+// SearchTokenFilterOptions returns token options for the dashboard key filter.
+// Normal users only see their own tokens; admins can search across all tokens
+// by token name or the owner's username. Results are capped by limit.
+func SearchTokenFilterOptions(userId int, isAdmin bool, keyword string, limit int) ([]*TokenFilterOption, error) {
+	if limit <= 0 || limit > tokenFilterOptionHardLimit {
+		limit = 50
+	}
+	options := make([]*TokenFilterOption, 0)
+	query := DB.Model(&Token{}).Select("id, name, user_id")
+	if !isAdmin {
+		query = query.Where("user_id = ?", userId)
+	}
+	if keyword = strings.TrimSpace(keyword); keyword != "" {
+		// Escape LIKE metacharacters so the keyword always matches literally,
+		// then wrap it for substring search.
+		escaped := strings.ReplaceAll(keyword, "!", "!!")
+		escaped = strings.ReplaceAll(escaped, "%", "!%")
+		escaped = strings.ReplaceAll(escaped, "_", "!_")
+		like := "%" + escaped + "%"
+		if isAdmin {
+			query = query.Where(
+				"name LIKE ? ESCAPE '!' OR user_id IN (?)",
+				like,
+				DB.Model(&User{}).Select("id").Where("username LIKE ? ESCAPE '!'", like),
+			)
+		} else {
+			query = query.Where("name LIKE ? ESCAPE '!'", like)
+		}
+	}
+	err := query.Order("id desc").Limit(limit).Find(&options).Error
+	if err != nil {
+		return nil, err
+	}
+	if isAdmin && len(options) > 0 {
+		if err := fillTokenFilterOptionUsernames(options); err != nil {
+			return nil, err
+		}
+	}
+	return options, nil
+}
+
+// fillTokenFilterOptionUsernames batch-loads usernames for the token options
+// so admins can see each token's owner without N+1 queries.
+func fillTokenFilterOptionUsernames(options []*TokenFilterOption) error {
+	userIDSet := make(map[int]struct{})
+	userIDs := make([]int, 0)
+	for _, option := range options {
+		if option.UserId == 0 {
+			continue
+		}
+		if _, ok := userIDSet[option.UserId]; ok {
+			continue
+		}
+		userIDSet[option.UserId] = struct{}{}
+		userIDs = append(userIDs, option.UserId)
+	}
+	if len(userIDs) == 0 {
+		return nil
+	}
+	var users []struct {
+		Id       int    `gorm:"column:id"`
+		Username string `gorm:"column:username"`
+	}
+	if err := DB.Model(&User{}).Select("id, username").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
+		return err
+	}
+	usernameByID := make(map[int]string, len(users))
+	for _, user := range users {
+		usernameByID[user.Id] = user.Username
+	}
+	for _, option := range options {
+		option.Username = usernameByID[option.UserId]
+	}
+	return nil
 }

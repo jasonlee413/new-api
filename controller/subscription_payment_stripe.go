@@ -40,6 +40,10 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
+	if !plan.IsVisibleToGroup(c.GetString("group")) {
+		common.ApiErrorMsg(c, "当前分组不可购买该套餐")
+		return
+	}
 	if plan.StripePriceId == "" {
 		common.ApiErrorT(c, "StripePriceId is not configured for this plan")
 		return

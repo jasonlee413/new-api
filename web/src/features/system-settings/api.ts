@@ -40,7 +40,23 @@ export async function getSystemOptions() {
 }
 
 export async function updateSystemOption(request: UpdateOptionRequest) {
-  const res = await api.put<UpdateOptionResponse>('/api/option/', request)
+  const res = await api.put<UpdateOptionResponse>('/api/option/', request, {
+    skipBusinessError: true,
+  })
+  if (res.data && res.data.success === false) {
+    throw new Error(res.data.message || 'Failed to update option')
+  }
+  return res.data
+}
+
+export type TokenQuotaResetResponse = {
+  success: boolean
+  message?: string
+  data?: { reset_count: number }
+}
+
+export async function resetTokenQuota() {
+  const res = await api.post<TokenQuotaResetResponse>('/api/token/quota/reset')
   return res.data
 }
 
@@ -122,6 +138,17 @@ export async function fetchUpstreamRatios(request: FetchUpstreamRatiosRequest) {
   const res = await api.post<UpstreamRatiosResponse>(
     '/api/ratio_sync/fetch',
     request
+  )
+  return res.data
+}
+
+export async function uploadPricingCSV(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const res = await api.post<UpstreamRatiosResponse>(
+    '/api/ratio_sync/fetch_csv',
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
   )
   return res.data
 }

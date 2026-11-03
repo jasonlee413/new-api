@@ -114,13 +114,17 @@ func (r ImageRequest) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 
-	// 不能合并ExtraFields！！！！！！！！
-	// 合并 ExtraFields
-	//for k, v := range r.Extra {
-	//	if _, exists := baseMap[k]; !exists {
-	//		baseMap[k] = v
-	//	}
-	//}
+	// 合并客户端透传的额外参数（例如火山 seedream 的 layer_decomposition），
+	// 否则供应商私有参数会在序列化时丢失，上游只能看到半截请求。
+	// 已定义字段优先：额外参数只填补空缺，不允许覆盖结构化字段。
+	for k, v := range r.Extra {
+		if len(v) == 0 {
+			continue
+		}
+		if _, exists := baseMap[k]; !exists {
+			baseMap[k] = v
+		}
+	}
 
 	return kitutil.Marshal(baseMap)
 }

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
+import { TokenQuotaResetSection } from '../request-limits/token-quota-reset-section'
 import type { SecuritySettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 
@@ -73,6 +74,22 @@ const SECURITY_SECTIONS = [
         defaultValues={{
           'token_setting.max_user_tokens':
             settings['token_setting.max_user_tokens'],
+        }}
+      />
+    ),
+  },
+  {
+    id: 'token-quota-reset',
+    titleKey: 'API Key Quota Reset',
+    build: (settings: SecuritySettings) => (
+      <TokenQuotaResetSection
+        defaultValues={{
+          'token_setting.quota_reset_enabled':
+            settings['token_setting.quota_reset_enabled'],
+          'token_setting.quota_reset_period':
+            settings['token_setting.quota_reset_period'],
+          'token_setting.quota_reset_last_time':
+            settings['token_setting.quota_reset_last_time'],
         }}
       />
     ),

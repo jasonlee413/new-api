@@ -178,6 +178,9 @@ type SubscriptionPlan struct {
 	// Downgrade user group on expiry (empty = revert to the group held before purchase)
 	DowngradeGroup string `json:"downgrade_group" gorm:"type:varchar(64);default:''"`
 
+	// User groups allowed to see/purchase this plan (comma-separated, empty = all groups)
+	Groups string `json:"groups" gorm:"type:varchar(512);default:''"`
+
 	// Total quota (amount in quota units, 0 = unlimited)
 	TotalAmount int64 `json:"total_amount" gorm:"type:bigint;not null;default:0"`
 
@@ -208,6 +211,22 @@ func (p *SubscriptionPlan) NormalizeDefaults() {
 	if p.AllowWalletOverflow == nil {
 		p.AllowWalletOverflow = common.GetPointer(true)
 	}
+}
+
+// IsVisibleToGroup reports whether the plan is visible and purchasable for the
+// given user group. An empty Groups list means the plan is open to all groups.
+func (p *SubscriptionPlan) IsVisibleToGroup(group string) bool {
+	groups := strings.TrimSpace(p.Groups)
+	if groups == "" {
+		return true
+	}
+	group = strings.TrimSpace(group)
+	for _, g := range strings.Split(groups, ",") {
+		if strings.TrimSpace(g) == group {
+			return true
+		}
+	}
+	return false
 }
 
 // Subscription order (payment -> webhook -> create UserSubscription)
@@ -788,6 +807,9 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		var user User
 		if err := lockForUpdate(tx).Where("id = ?", userId).First(&user).Error; err != nil {
 			return err
+		}
+		if !plan.IsVisibleToGroup(user.Group) {
+			return errors.New("当前分组不可购买该套餐")
 		}
 		if requiredQuota > 0 && user.Quota < requiredQuota {
 			return common.NewMessage("Insufficient balance")
@@ -1533,5 +1555,60 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 		}
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error
-	})
-}
+		})
+		}
+
+		// SyncPlanQuotaToActiveSubscriptionsTx 把套餐总额度同步到该套餐下所有有效订阅
+		// （status=active 且未到期），返回受影响的订阅数量。totalAmount 为 0 表示无限额度；
+		// totalAmount > 0 且某订阅已用额度超额时，其 amount_used 被截断为 totalAmount，
+		// 避免出现 used > total 的非法状态导致该订阅无法继续消费。
+		func SyncPlanQuotaToActiveSubscriptionsTx(tx *gorm.DB, planId int, totalAmount int64, now int64) (int, error) {
+			if tx == nil {
+				return 0, errors.New("tx is nil")
+			}
+			if planId <= 0 {
+				return 0, errors.New("invalid plan id")
+			}
+			if totalAmount < 0 {
+				return 0, errors.New("invalid total amount")
+			}
+
+			query := tx.Model(&UserSubscription{}).
+			Where("plan_id = ? AND status = ? AND end_time > ?", planId, "active", now)
+
+		var count int64
+		if err := query.Count(&count).Error; err != nil {
+			return 0, err
+		}
+		if count == 0 {
+			return 0, nil
+		}
+
+		if err := query.Updates(map[string]interface{}{
+			"amount_total": totalAmount,
+			"updated_at":   common.GetTimestamp(),
+		}).Error; err != nil {
+			return 0, err
+		}
+
+		if totalAmount > 0 {
+			var overused []UserSubscription
+			if err := lockForUpdate(tx).
+				Where("plan_id = ? AND status = ? AND end_time > ? AND amount_used > ?", planId, "active", now, totalAmount).
+				Find(&overused).Error; err != nil {
+				return 0, err
+			}
+			for i := range overused {
+				if err := tx.Model(&UserSubscription{}).
+					Where("id = ?", overused[i].Id).
+					Updates(map[string]interface{}{
+						"amount_used": totalAmount,
+						"updated_at":  common.GetTimestamp(),
+					}).Error; err != nil {
+					return 0, err
+				}
+			}
+		}
+
+		return int(count), nil
+		}

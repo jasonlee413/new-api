@@ -42,6 +42,9 @@ const defaultSecuritySettings: SecuritySettings = {
   'fetch_setting.allowed_ports': [],
   'fetch_setting.apply_ip_filter_for_domain': false,
   'token_setting.max_user_tokens': 1000,
+  'token_setting.quota_reset_enabled': false,
+  'token_setting.quota_reset_period': 'never',
+  'token_setting.quota_reset_last_time': 0,
 }
 
 export function SecuritySettings() {
