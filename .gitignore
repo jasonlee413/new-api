@@ -38,6 +38,8 @@ token_estimator_test.go
 skills-lock.json
 .playwright-mcp
 
+.codebuddy/
+
 # SSL private keys — keep public certificates (*.crt/*.pem), never commit private keys
 nginx/ssl/*.key
 
