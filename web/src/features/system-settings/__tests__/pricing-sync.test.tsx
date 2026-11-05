@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   within,
@@ -26,7 +27,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 
 import {
   pricingOptions,
@@ -34,6 +35,7 @@ import {
   pricingValuesByModel,
 } from '@/features/model-pricing/pricing'
 import { api } from '@/lib/api'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { UpstreamRatioSync } from '../models/upstream-ratio-sync'
 import {
@@ -132,6 +134,25 @@ describe('pricing synchronization', () => {
     ])
   })
 
+  it('renders prices in the configured site currency', () => {
+    const previousConfig = useSystemConfigStore.getState().config
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...previousConfig.currency,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 7,
+      },
+    })
+    try {
+      render(<TableFixture prices={prices} />)
+      expect(screen.getByText('¥7')).toBeVisible()
+      expect(screen.getByText('¥56')).toBeVisible()
+      expect(screen.queryByText('$2')).not.toBeInTheDocument()
+    } finally {
+      useSystemConfigStore.getState().setConfig(previousConfig)
+    }
+  })
+
   it('parses expression prices inline while copying the unchanged source expression', async () => {
     render(
       <TableFixture
@@ -160,17 +181,34 @@ describe('pricing synchronization', () => {
     ).not.toBeInTheDocument()
     const user = userEvent.setup()
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
-    await user.click(screen.getByRole('button', { name: 'Copy billing expression' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Copy billing expression' })
+    )
     expect(copy).toHaveBeenCalledWith(expression)
   })
 
   it('shows every parsed tier and falls back to the full expression when pricing cannot be parsed safely', () => {
-    const tiered = 'len <= 128000 ? tier("base", p * 2 + c * 8 + cr * 0.2) : tier("long", p * 4 + c * 12 + cr * 0.4)'
+    const tiered =
+      'len <= 128000 ? tier("base", p * 2 + c * 8 + cr * 0.2) : tier("long", p * 4 + c * 12 + cr * 0.4)'
     const custom = 'tier("custom", p * 2 + c * 8) * max(1, param("factor"))'
-    render(<TableFixture prices={{
-      tiered: { current: {}, upstreams: { upstream: { billing_mode: 'tiered_expr', billing_expr: tiered } } },
-      custom: { current: {}, upstreams: { upstream: { billing_mode: 'tiered_expr', billing_expr: custom } } },
-    }} />)
+    render(
+      <TableFixture
+        prices={{
+          tiered: {
+            current: {},
+            upstreams: {
+              upstream: { billing_mode: 'tiered_expr', billing_expr: tiered },
+            },
+          },
+          custom: {
+            current: {},
+            upstreams: {
+              upstream: { billing_mode: 'tiered_expr', billing_expr: custom },
+            },
+          },
+        }}
+      />
+    )
     expect(screen.queryByText(tiered)).not.toBeInTheDocument()
     expect(screen.getByText(/128,000/)).toBeVisible()
     expect(screen.getByText('$0.2')).toBeVisible()
@@ -294,6 +332,116 @@ describe('pricing synchronization', () => {
     })
   })
 
+  it.each([
+    {
+      name: 'unchanged expression mode',
+      current: { billing_mode: 'tiered_expr', billing_expr: 'p * 1' },
+      expectedPrice: '$1',
+    },
+    {
+      name: 'existing token base price',
+      current: { billing_mode: 'ratio', model_ratio: 0.5 },
+      expectedPrice: '$1',
+    },
+  ])(
+    'uses complete file prices when differences omit $name',
+    async ({ current, expectedPrice }) => {
+      const source = 'CSV/Excel 文件导入'
+      vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+        data: {
+          success: true,
+          data:
+            url === '/api/ratio_sync/channels'
+              ? []
+              : {
+                  entries: [],
+                  empty_version: 'empty',
+                  options: pricingOptions({}),
+                },
+        },
+      }))
+      vi.spyOn(api, 'post').mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            differences: {
+              m: {
+                billing_expr: {
+                  current: current.billing_expr ?? null,
+                  upstreams: { [source]: expression },
+                  confidence: { [source]: true },
+                },
+              },
+            },
+            prices: {
+              m: {
+                current,
+                upstreams: {
+                  [source]: {
+                    billing_mode: 'tiered_expr',
+                    billing_expr: expression,
+                  },
+                },
+              },
+            },
+            test_results: [{ name: source, status: 'success' }],
+          },
+        },
+      })
+      const client = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      })
+      const { container } = render(
+        <QueryClientProvider client={client}>
+          <UpstreamRatioSync />
+        </QueryClientProvider>
+      )
+      const user = userEvent.setup()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Upload CSV/Excel' })
+        ).toBeEnabled()
+      )
+      const input =
+        container.querySelector<HTMLInputElement>('input[type="file"]')
+      assert(input)
+      fireEvent.change(input, {
+        target: {
+          files: [new File(['pricing'], 'prices.csv', { type: 'text/csv' })],
+        },
+      })
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/api/ratio_sync/fetch_csv',
+          expect.any(FormData),
+          expect.any(Object)
+        )
+      )
+      await user.click(
+        await screen.findByRole('checkbox', {
+          name: /^Select price for m from /,
+        })
+      )
+      expect(screen.queryByText('Unset price')).not.toBeInTheDocument()
+      expect(screen.getByText(expectedPrice)).toBeVisible()
+      expect(screen.getByText('$8')).toBeVisible()
+      await user.click(screen.getByRole('button', { name: 'Apply Sync' }))
+      const preview = screen.getByRole('alertdialog', {
+        name: 'Preview price changes',
+      })
+      expect(within(preview).queryByText(/Unset price/)).not.toBeInTheDocument()
+      expect(
+        within(preview)
+          .getAllByText(/Expression pricing/)
+          .some((element) => element.textContent?.includes('Output: $8'))
+      ).toBe(true)
+      client.clear()
+    }
+  )
+
   it('previews the expression, rejects a stale save and reloads before applying without residual ratio differences', async () => {
     let version = 'v1'
     const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
@@ -411,8 +559,12 @@ describe('pricing synchronization', () => {
     const preview = screen.getByRole('alertdialog', {
       name: 'Preview price changes',
     })
-    expect(within(preview).getByText(/Expression pricing/)).toHaveTextContent('Input: $2')
-    expect(within(preview).getByText(/Expression pricing/)).toHaveTextContent('Output: $8')
+    expect(within(preview).getByText(/Expression pricing/)).toHaveTextContent(
+      'Input: $2'
+    )
+    expect(within(preview).getByText(/Expression pricing/)).toHaveTextContent(
+      'Output: $8'
+    )
     expect(within(preview).queryByText(expression)).not.toBeInTheDocument()
     expect(patch).not.toHaveBeenCalled()
     await user.click(

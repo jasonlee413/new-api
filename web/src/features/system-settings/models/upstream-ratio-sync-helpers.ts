@@ -18,6 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createContext, useContext } from 'react'
 
+import {
+  formatPricingAmount,
+  USD_PRICING_CURRENCY,
+  type PricingCurrency,
+} from '@/features/model-pricing/currency'
 import { formatConditionSummary } from '@/features/pricing/components/dynamic-pricing-breakdown'
 import {
   BILLING_PRICING_VARS,
@@ -34,7 +39,6 @@ import {
   MODELS_DEV_PRESET_ID,
   MODELS_DEV_PRESET_NAME,
 } from './constants'
-import { formatPricingNumber } from './pricing-format'
 
 export type PricingSourceSelection = { model: string; source: string }
 export type PricingSourceSelections = Record<string, string>
@@ -88,25 +92,36 @@ export function sameSyncPrice(
   return true
 }
 
-// Prices are USD before group or recharge adjustments. Audio output uses
-// the audio input price as its base, matching realtime quota calculation.
+// Upstream prices are USD before group or recharge adjustments, so they are
+// converted to the site pricing currency with its exchange rate. Convert the
+// raw number in one step: formatting the USD amount first rounds it to 12
+// decimals and multiplying afterwards leaves tails such as 96.0000000000011.
+function formatSyncPrice(value: unknown, currency: PricingCurrency): string {
+  if (value === '' || value === null || value === undefined) return '—'
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return '—'
+  return formatPricingAmount(amount, currency)
+}
+
+// Audio output uses the audio input price as its base, matching realtime quota
+// calculation.
 export function getSyncPriceLines(
   values: PricingSyncValues,
-  t: (key: string) => string
+  t: (key: string) => string,
+  currency: PricingCurrency = USD_PRICING_CURRENCY
 ): Array<{ label: string; value: string }> {
   if (getSyncPriceKind(values) === 'request') {
     return [
       {
         label: t('Per-request'),
-        value: `$${formatPricingNumber(values.model_price)}`,
+        value: formatSyncPrice(values.model_price, currency),
       },
     ]
   }
   if (getSyncPriceKind(values) !== 'token') return []
   const input = Number(values.model_ratio) * 2
-  const formattedInput = formatPricingNumber(input)
   const lines = [
-    { label: t('Input'), value: formattedInput ? `$${formattedInput}` : '—' },
+    { label: t('Input'), value: formatSyncPrice(input, currency) },
   ]
   const multipliers = [
     ['completion_ratio', t('Output')],
@@ -127,8 +142,7 @@ export function getSyncPriceLines(
       }
       price *= values.audio_ratio
     }
-    const formatted = formatPricingNumber(price)
-    lines.push({ label, value: formatted ? `$${formatted}` : '—' })
+    lines.push({ label, value: formatSyncPrice(price, currency) })
   }
   return lines
 }
@@ -136,23 +150,28 @@ export function getSyncPriceLines(
 function syncTierPriceLines(
   tier: Record<string, unknown>,
   fields: ReadonlyArray<{ tierField: string | null; shortLabel: string }>,
-  t: (key: string) => string
+  t: (key: string) => string,
+  currency: PricingCurrency
 ): Array<{ label: string; value: string }> {
   const lines = fields.flatMap((field) => {
     if (field.tierField == null) return []
     const value = Number(tier[field.tierField])
     if (!Number.isFinite(value)) return []
-    return [{ label: t(field.shortLabel), value: `$${formatPricingNumber(value)}` }]
+    return [{ label: t(field.shortLabel), value: formatSyncPrice(value, currency) }]
   })
   if (lines.length === 0 && typeof tier.fixedPrice === 'number') {
     return [
-      { label: t('Per-request'), value: `$${formatPricingNumber(tier.fixedPrice)}` },
+      { label: t('Per-request'), value: formatSyncPrice(tier.fixedPrice, currency) },
     ]
   }
   return lines
 }
 
-export function getSyncExpressionPricing(expression: string, t: (key: string) => string) {
+export function getSyncExpressionPricing(
+  expression: string,
+  t: (key: string) => string,
+  currency: PricingCurrency = USD_PRICING_CURRENCY
+) {
   const { billingExpr, requestRuleExpr } = splitBillingExprAndRequestRules(expression)
   const config = tryParseVisualConfig(billingExpr)
   const priceFields = BILLING_PRICING_VARS.filter((field) => field.tierField)
@@ -176,7 +195,8 @@ export function getSyncExpressionPricing(expression: string, t: (key: string) =>
         lines: syncTierPriceLines(
           tier as unknown as Record<string, unknown>,
           fields,
-          t
+          t,
+          currency
         ),
       })),
     }
@@ -194,22 +214,23 @@ export function getSyncExpressionPricing(expression: string, t: (key: string) =>
     tiers: tiers.map((tier) => ({
       label: tier.label,
       condition: formatConditionSummary(tier.conditions, t),
-      lines: syncTierPriceLines(tier, parsedFields, t),
+      lines: syncTierPriceLines(tier, parsedFields, t, currency),
     })),
   }
 }
 
 export function describeSyncPrice(
   values: PricingSyncValues,
-  t: (key: string) => string
+  t: (key: string) => string,
+  currency: PricingCurrency = USD_PRICING_CURRENCY
 ): string {
   const kind = getSyncPriceKind(values)
   if (kind === 'expression') {
-    const parsed = getSyncExpressionPricing(String(values.billing_expr), t)
+    const parsed = getSyncExpressionPricing(String(values.billing_expr), t, currency)
     if (parsed) {
       return [
         t('Expression pricing'),
-        `USD / ${t('1M token')}`,
+        `${currency.label} / ${t('1M token')}`,
         ...parsed.tiers.flatMap((tier) => [
           ...(parsed.tiers.length > 1 ? [tier.condition || tier.label || t('Default')] : []),
           ...tier.lines.map((line) => `${line.label}: ${line.value}`),
@@ -221,10 +242,12 @@ export function describeSyncPrice(
   }
   if (kind === 'unset') return t('Unset price')
   const unit =
-    kind === 'request' ? `USD / ${t('request')}` : `USD / ${t('1M token')}`
+    kind === 'request'
+      ? `${currency.label} / ${t('request')}`
+      : `${currency.label} / ${t('1M token')}`
   return [
     unit,
-    ...getSyncPriceLines(values, t).map(
+    ...getSyncPriceLines(values, t, currency).map(
       (line) => `${line.label}: ${line.value}`
     ),
   ].join('\n')

@@ -7318,6 +7318,14 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Only models that appear in an enabled channel or already have local pricing are matched": "Chỉ đối chiếu các mô hình có trong kênh đang bật hoặc đã cấu hình giá cục bộ",
+    "Rows with combined conditions, unrecognized types or unrecognized units are skipped, so the affected models may keep incomplete pricing": "Các dòng có điều kiện tổ hợp, loại hoặc đơn vị không nhận diện được sẽ bị bỏ qua, nên giá của các mô hình liên quan có thể không đầy đủ",
+    "Unsupported combined condition: {{detail}}": "Điều kiện tổ hợp không được hỗ trợ: {{detail}}",
+    "Unrecognized price type: {{detail}}": "Loại giá không nhận diện được: {{detail}}",
+    "Invalid time condition: {{detail}}": "Điều kiện thời gian không hợp lệ: {{detail}}",
+    "Inconsistent time range for the same label: {{detail}}": "Khoảng thời gian không nhất quán cho cùng một nhãn: {{detail}}",
+    "Pricing expression failed to compile: {{detail}}": "Biên dịch biểu thức tính giá thất bại: {{detail}}",
+    "No pricing rule produced from this file": "Không tạo ra quy tắc tính giá nào từ tệp này"
   }
 }

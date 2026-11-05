@@ -38,12 +38,14 @@ import {
   invalidateModelPricing,
   type ModelPricingConfig,
 } from '@/features/model-pricing/api'
+import { useSitePricingCurrency } from '@/features/model-pricing/currency'
 import { applyPriceSyncSelections } from '@/features/model-pricing/pricing'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
   createServerError,
 } from '@/lib/server-error-message'
+import { usePricingPreferencesStore } from '@/stores/pricing-preferences-store'
 
 import {
   fetchUpstreamRatios,
@@ -52,9 +54,9 @@ import {
 } from '../api'
 import type {
   DifferencesMap,
+  ModelParseIssue,
   PricingSyncModels,
   PricingSyncValues,
-  RatioType,
   UpstreamChannel,
   UpstreamConfig,
 } from '../types'
@@ -72,6 +74,7 @@ import {
   OPENROUTER_CHANNEL_TYPE,
   OPENROUTER_ENDPOINT,
 } from './constants'
+import { CsvParseNotices } from './csv-parse-notices'
 import {
   describeSyncPrice,
   getUpstreamDisplayName,
@@ -87,11 +90,17 @@ function getDefaultEndpointForChannel(channel: UpstreamChannel): string {
   return DEFAULT_ENDPOINT
 }
 
-// 与后端 controller/ratio_sync_csv.go 的 csvImportChannelName 保持一致。
-const CSV_IMPORT_SOURCE = 'CSV/Excel 文件导入'
-
 export function UpstreamRatioSync() {
   const { t } = useTranslation()
+  const currency = useSitePricingCurrency()
+  // 导入文件标价按「定价货币」解释：站点货币为人民币时按元换算，否则原样按美元
+  const pricingCurrencyPreference = usePricingPreferencesStore(
+    (state) => state.currency
+  )
+  const csvPriceUnit: 'USD' | 'CNY' =
+    pricingCurrencyPreference === 'site' && currency.label === 'CNY'
+      ? 'CNY'
+      : 'USD'
   const queryClient = useQueryClient()
   const [pricingBaseline, setPricingBaseline] =
     useState<ModelPricingConfig | null>(null)
@@ -107,6 +116,8 @@ export function UpstreamRatioSync() {
     useState<PricingSourceSelections>({})
   const [conflictItems, setConflictItems] = useState<ConflictItem[]>([])
   const [loadingBaseline, setLoadingBaseline] = useState(false)
+  const [skippedModels, setSkippedModels] = useState<string[]>([])
+  const [parseIssues, setParseIssues] = useState<ModelParseIssue[]>([])
   const { data: channelsData } = useQuery({
     queryKey: ['upstream-channels'],
     queryFn: async () => requireServerSuccess(await getUpstreamChannels()),
@@ -222,11 +233,13 @@ export function UpstreamRatioSync() {
   })
   const csvFileInputRef = useRef<HTMLInputElement>(null)
   const csvUploadMutation = useMutation({
-    mutationFn: uploadPricingCSV,
+    mutationFn: (file: File) => uploadPricingCSV(file, csvPriceUnit),
     onMutate: () => {
       setPrices({})
       setDifferences({})
       setSelectedSources({})
+      setSkippedModels([])
+      setParseIssues([])
       fetchMutation.reset()
       syncMutation.reset()
       setPricingBaseline(null)
@@ -239,46 +252,14 @@ export function UpstreamRatioSync() {
       }
       const {
         differences: diffs,
-        skipped_models: skippedModels,
-        parse_issues: parseIssues,
+        prices: csvPrices,
+        skipped_models: skipped,
+        parse_issues: issues,
       } = data.data
-      // fetch_csv 只返回 differences（按 ratioType 分组），这里换算成表格
-      // 需要的 prices 结构，把 CSV 当成一个定价来源展示。
-      const csvPrices: PricingSyncModels = {}
-      for (const [model, byType] of Object.entries(diffs)) {
-        const current: PricingSyncValues = {}
-        const candidate: PricingSyncValues = {}
-        for (const [field, difference] of Object.entries(byType)) {
-          const value = difference.upstreams[CSV_IMPORT_SOURCE]
-          if (value === undefined || value === 'same') continue
-          if (difference.current !== null) {
-            current[field as RatioType] = difference.current
-          }
-          candidate[field as RatioType] = value
-        }
-        if (Object.keys(candidate).length) {
-          csvPrices[model] = {
-            current,
-            upstreams: { [CSV_IMPORT_SOURCE]: candidate },
-          }
-        }
-      }
       setDifferences(diffs)
       setPrices(csvPrices)
-      if (skippedModels?.length) {
-        toast.warning(
-          t('Skipped {{count}} models that are not available in any enabled channel', {
-            count: skippedModels.length,
-          })
-        )
-      }
-      if (parseIssues?.length) {
-        toast.warning(
-          t('{{count}} models have price rows that need attention', {
-            count: parseIssues.length,
-          })
-        )
-      }
+      setSkippedModels(skipped ?? [])
+      setParseIssues(issues ?? [])
       if (Object.keys(csvPrices).length) {
         toast.success(t('Pricing file parsed successfully'))
       } else {
@@ -373,8 +354,8 @@ export function UpstreamRatioSync() {
           {
             model,
             channel: getUpstreamDisplayName(source, t),
-            current: describeSyncPrice(row.current, t),
-            newVal: describeSyncPrice(selected, t),
+            current: describeSyncPrice(row.current, t, currency),
+            newVal: describeSyncPrice(selected, t, currency),
           },
         ]
       }
@@ -432,6 +413,14 @@ export function UpstreamRatioSync() {
                   onChange={handleCSVFileChange}
                 />
               </>
+            }
+            notices={
+              <CsvParseNotices
+                skippedModels={skippedModels}
+                parseIssues={parseIssues}
+                onDismissSkipped={() => setSkippedModels([])}
+                onDismissIssues={() => setParseIssues([])}
+              />
             }
             prices={prices}
             differences={differences}

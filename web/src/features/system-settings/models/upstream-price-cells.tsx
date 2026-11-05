@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/copy-button'
 import { StatusBadge } from '@/components/status-badge'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useSitePricingCurrency } from '@/features/model-pricing/currency'
 import { cn } from '@/lib/utils'
 
 import type { PricingSyncValues } from '../types'
@@ -39,12 +40,17 @@ export function SyncPriceCell(props: {
   compareTo?: PricingSyncValues
 }) {
   const { t } = useTranslation()
+  const currency = useSitePricingCurrency()
   const kind = getSyncPriceKind(props.values)
   if (kind === 'unset') {
     return <span className='text-muted-foreground'>{t('Unset price')}</span>
   }
   if (kind === 'expression') {
-    const parsed = getSyncExpressionPricing(String(props.values.billing_expr), t)
+    const parsed = getSyncExpressionPricing(
+      String(props.values.billing_expr),
+      t,
+      currency
+    )
     return (
       <div className='min-w-0 flex-1 space-y-1'>
         <div className='flex items-center gap-2'>
@@ -80,7 +86,7 @@ export function SyncPriceCell(props: {
       </div>
     )
   }
-  const lines = getSyncPriceLines(props.values, t)
+  const lines = getSyncPriceLines(props.values, t, currency)
   if (kind === 'request') {
     return (
       <span className='whitespace-nowrap'>

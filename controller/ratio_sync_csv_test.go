@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
@@ -672,7 +673,7 @@ func TestConvertCSVToRatioData(t *testing.T) {
 		"fixed-model": true,
 	}
 
-	converted, displayPrices, skipped, parseIssues, err := convertCSVToRatioData(strings.NewReader(csvData), localModels, ctx)
+	converted, displayPrices, skipped, parseIssues, err := convertCSVToRatioData(strings.NewReader(csvData), localModels, ctx, 1)
 	require.NoError(t, err)
 
 	// remote-model 不在本地，应被跳过
@@ -721,9 +722,66 @@ func TestConvertCSVToRatioData(t *testing.T) {
 	assert.False(t, hasRemoteDisplay)
 }
 
+// 按站点货币（元）导入时：存储值换算成内部美元计价，可读展示仍是文件里的元价
+func TestConvertCSVToRatioDataSiteCurrencyPrice(t *testing.T) {
+	ctx := context.Background()
+	csvData := "\xEF\xBB\xBF\"模型ID\",\"计费单元\",\"说明\",\"标价(元)\",\"单位\"\n" +
+		"\"token-model\",\"u1\",\"输入 - 默认\",\"4.2\",\"百万 Token\"\n" +
+		"\"token-model\",\"u2\",\"文本输出 - 默认\",\"16.8\",\"百万 Token\"\n" +
+		"\"fixed-model\",\"u3\",\"请求次数 - 默认\",\"0.712\",\"次\"\n" +
+		"\"round-model\",\"u4\",\"请求次数 - 默认\",\"96\",\"次\"\n"
+
+	localModels := map[string]bool{"token-model": true, "fixed-model": true, "round-model": true}
+	const rate = 7.3
+
+	converted, displayPrices, _, _, err := convertCSVToRatioData(
+		strings.NewReader(csvData), localModels, ctx, 1/rate,
+	)
+	require.NoError(t, err)
+
+	exprs, ok := converted[billing_setting.BillingExprField].(map[string]string)
+	require.True(t, ok)
+	// 表达式系数是 ÷汇率 后的美元单价，计费引擎按美元结算
+	assert.Equal(
+		t,
+		"p*"+formatPrice(4.2/rate)+" + c*"+formatPrice(16.8/rate),
+		exprs["token-model"],
+	)
+
+	prices, ok := converted["model_price"].(map[string]float64)
+	require.True(t, ok)
+	// 存储值乘回汇率必须还原成文件里的元价，否则展示会出现 96.0000005 这类尾数
+	assert.InDelta(t, 0.712, prices["fixed-model"]*rate, 1e-12)
+	assert.InDelta(t, 96, prices["round-model"]*rate, 1e-12)
+
+	dispLines, ok := displayPrices["token-model"]["billing_expr"].([]displayPriceLine)
+	require.True(t, ok)
+	assert.Equal(t, []displayPriceLine{
+		{Label: "Input price", Value: "4.2 元/M"},
+		{Label: "Output price", Value: "16.8 元/M"},
+	}, dispLines)
+	assert.Equal(t, "0.712 元/次", displayPrices["fixed-model"]["model_price"])
+	assert.Equal(t, "96 元/次", displayPrices["round-model"]["model_price"])
+}
+
+func TestCSVImportPriceScale(t *testing.T) {
+	previous := operation_setting.USDExchangeRate
+	t.Cleanup(func() { operation_setting.USDExchangeRate = previous })
+
+	operation_setting.USDExchangeRate = 7.3
+	assert.InDelta(t, 1, csvImportPriceScale("USD"), 1e-12)
+	assert.InDelta(t, 1, csvImportPriceScale(" usd "), 1e-12)
+	assert.InDelta(t, 1/7.3, csvImportPriceScale("CNY"), 1e-12)
+	assert.InDelta(t, 1/7.3, csvImportPriceScale("site"), 1e-12)
+
+	// 汇率无效时退回按美元解释，避免把价格全部算成 0
+	operation_setting.USDExchangeRate = 0
+	assert.InDelta(t, 1, csvImportPriceScale("CNY"), 1e-12)
+}
+
 func TestConvertCSVToRatioDataEmpty(t *testing.T) {
 	ctx := context.Background()
-	_, _, _, _, err := convertCSVToRatioData(strings.NewReader("\"a\",\"b\",\"c\",\"d\",\"e\"\n"), map[string]bool{}, ctx)
+	_, _, _, _, err := convertCSVToRatioData(strings.NewReader("\"a\",\"b\",\"c\",\"d\",\"e\"\n"), map[string]bool{}, ctx, 1)
 	require.Error(t, err)
 }
 
@@ -742,7 +800,7 @@ func TestConvertRowsToRatioDataParseIssues(t *testing.T) {
 
 	converted, _, _, parseIssues, err := convertRowsToRatioData(rows, map[string]bool{
 		"combined-model": true, "partial-model": true, "ok-model": true,
-	}, ctx)
+	}, ctx, 1)
 	require.NoError(t, err)
 
 	issuesByModel := make(map[string]modelParseIssue)
@@ -938,7 +996,7 @@ func TestConvertCSVToRatioDataWithDiscount(t *testing.T) {
 		"fixed-model": true,
 	}
 
-	converted, displayPrices, _, _, err := convertCSVToRatioData(strings.NewReader(csvData), localModels, ctx)
+	converted, displayPrices, _, _, err := convertCSVToRatioData(strings.NewReader(csvData), localModels, ctx, 1)
 	require.NoError(t, err)
 
 	// 折扣模型：表达式保持标价，model_ratio 输出折扣

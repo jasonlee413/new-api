@@ -19,6 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 const DISPLAY_DECIMALS = 12
 const SNAP_DECIMALS = 8
 const SNAP_EPSILON = 1e-12
+// 汇率往返（÷rate 后 ×rate）残留的相对误差在 1e-13 量级，远小于此值；
+// 用相对容差吸附，才能既去掉 96.0000000000011 这类尾巴又不吃掉有效位。
+const SNAP_RELATIVE_TOLERANCE = 1e-9
 
 function toNumberOrNull(value: unknown): number | null {
   if (
@@ -40,7 +43,10 @@ function roundToDecimals(value: number, decimals: number): number {
 }
 
 function snapFloatDrift(value: number): number {
-  const tolerance = Math.max(SNAP_EPSILON, Math.abs(value) * Number.EPSILON * 8)
+  const tolerance = Math.max(
+    SNAP_EPSILON,
+    Math.abs(value) * SNAP_RELATIVE_TOLERANCE
+  )
 
   for (let decimals = 0; decimals <= SNAP_DECIMALS; decimals += 1) {
     const rounded = roundToDecimals(value, decimals)

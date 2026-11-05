@@ -36,7 +36,7 @@ func TestConvertRealUCloudCSV(t *testing.T) {
 	}
 	require.Equal(t, 225, len(localModels), "应有 225 个唯一模型")
 
-	converted, displayPrices, skipped, _, err := convertCSVToRatioData(mustOpen(t, csvPath), localModels, ctx)
+	converted, displayPrices, skipped, _, err := convertCSVToRatioData(mustOpen(t, csvPath), localModels, ctx, 1)
 	require.NoError(t, err)
 	assertEmptySlice(t, skipped)
 

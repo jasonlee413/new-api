@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -33,17 +34,30 @@ const (
 
 // csvPriceRow 一行 CSV 计费数据的解析结果
 type csvPriceRow struct {
-	ModelID  string  // 模型ID
-	Desc     string  // 说明（"类型 - 条件"）
-	Price    float64 // 标价（元）
-	Unit     string  // 单位（百万 Token/秒/次/张/分/页/...）
-	Discount float64 // 折扣系数，默认 1（不打折）；合法范围 (0, 1]
+	ModelID string // 模型ID
+	Desc    string // 说明（"类型 - 条件"）
+	// Price 参与计费计算的单价：导入按站点货币解释时已换算成内部美元计价单位
+	Price float64
+	// DisplayPrice 标价原值（元），仅用于可读展示；0 表示与 Price 相同（未指定单位）
+	DisplayPrice float64
+	Unit         string  // 单位（百万 Token/秒/次/张/分/页/...）
+	Discount     float64 // 折扣系数，默认 1（不打折）；合法范围 (0, 1]
 }
 
 // priceTier 一个计费变量的单档价格
 type priceTier struct {
-	UpperBound int64   // 档位上限（tokens），0 表示无阶梯（默认档）
-	Price      float64 // 元/百万 tokens
+	UpperBound int64 // 档位上限（tokens），0 表示无阶梯（默认档）
+	// Price 计费用单价（内部美元计价单位）；DisplayPrice 原值（元），0 表示与 Price 相同
+	Price        float64
+	DisplayPrice float64
+}
+
+// tierDisplayPrice 返回档位用于展示的原始标价（元）
+func tierDisplayPrice(t priceTier) float64 {
+	if t.DisplayPrice != 0 {
+		return t.DisplayPrice
+	}
+	return t.Price
 }
 
 // csvDescTypeToVar 说明类型（" - "前缀）→ 计费变量
@@ -702,18 +716,20 @@ func (r *csvConvertResult) setDisplayPrice(modelID, field string, content any) {
 	dp[field] = content
 }
 
-// addTierPrice 记录变量某档位价格；同档位重复出现时保留最高价，与文件中行的先后顺序无关
-func addTierPrice(tiers map[string][]priceTier, varName string, bound int64, price float64) {
+// addTierPrice 记录变量某档位价格；同档位重复出现时保留最高价，与文件中行的先后顺序无关。
+// price 为计费用单价，displayPrice 为标价原值（元，0 表示与 price 相同）。
+func addTierPrice(tiers map[string][]priceTier, varName string, bound int64, price, displayPrice float64) {
 	list := tiers[varName]
 	for i := range list {
 		if list[i].UpperBound == bound {
 			if price > list[i].Price {
 				list[i].Price = price
+				list[i].DisplayPrice = displayPrice
 			}
 			return
 		}
 	}
-	tiers[varName] = append(list, priceTier{UpperBound: bound, Price: price})
+	tiers[varName] = append(list, priceTier{UpperBound: bound, Price: price, DisplayPrice: displayPrice})
 }
 
 // singlePrice 取变量单档价格（无阶梯场景）
@@ -830,6 +846,7 @@ func buildTieredExpressionNamed(tiers map[string][]priceTier, namePrefix string)
 // buildExprDisplayLines 由按变量归类的档位价格生成结构化可读价格行，每个变量一条，
 // 如 {label: "Input price", value: "4.2/8.4 元/M"}（多档价格按档位升序以 / 分隔，同价档位合并）
 func buildExprDisplayLines(tiers map[string][]priceTier) []displayPriceLine {
+	tiers = displayTiers(tiers)
 	bounds := collectTierBounds(tiers)
 	lines := make([]displayPriceLine, 0, len(tiers))
 	for _, v := range exprVarOrder {
@@ -862,6 +879,21 @@ func buildExprDisplayLines(tiers map[string][]priceTier) []displayPriceLine {
 		})
 	}
 	return lines
+}
+
+// displayTiers 复制一份把档位价格替换为标价原值（元）的表，供可读展示使用。
+// 计费价格与展示价格在按站点货币导入时并不相同，展示必须回到文件里的原始数字。
+func displayTiers(tiers map[string][]priceTier) map[string][]priceTier {
+	out := make(map[string][]priceTier, len(tiers))
+	for name, list := range tiers {
+		copied := make([]priceTier, len(list))
+		for i, t := range list {
+			price := tierDisplayPrice(t)
+			copied[i] = priceTier{UpperBound: t.UpperBound, Price: price, DisplayPrice: price}
+		}
+		out[name] = copied
+	}
+	return out
 }
 
 // periodGroup 同一时段条件下按变量归类的档位价格；period 为 nil 表示无时段条件的默认组
@@ -971,7 +1003,7 @@ func buildTokenPricing(modelID string, rows []csvPriceRow, discount float64, res
 				groups = append(groups, g)
 			}
 		}
-		addTierPrice(g.tiers, varName, bound, r.Price)
+		addTierPrice(g.tiers, varName, bound, r.Price, r.DisplayPrice)
 	}
 
 	if len(groups) == 0 {
@@ -979,7 +1011,8 @@ func buildTokenPricing(modelID string, rows []csvPriceRow, discount float64, res
 	}
 
 	// 统一走直接单价表达式：p*输入价 + c*输出价 + cr*缓存价 + cc*写缓存价
-	// 表达式系数即 CSV 人民币价格，不再走 model_ratio/completion_ratio 倍率换算
+	// 表达式系数是内部美元计价单价（按元导入时已按汇率换算），可读展示保留文件里的元价，
+	// 不再走 model_ratio/completion_ratio 倍率换算
 	var expr string
 	var displayLines []displayPriceLine
 	if len(groups) == 1 && groups[0].period == nil {
@@ -1009,25 +1042,47 @@ func buildTokenPricing(modelID string, rows []csvPriceRow, discount float64, res
 	}
 }
 
-// selectRepresentativePrice 代表价选择：默认档优先，无默认取最高价（保守防亏损）
-func selectRepresentativePrice(candidates []csvPriceRow) float64 {
+// selectRepresentativeRow 代表价选择：默认档优先，无默认取最高价（保守防亏损）
+func selectRepresentativeRow(candidates []csvPriceRow) (csvPriceRow, bool) {
 	for _, c := range candidates {
 		_, cond := parseDesc(c.Desc)
 		if cond == "默认" {
-			return c.Price
+			return c, true
 		}
 	}
 	maxPrice := 0.0
+	picked := csvPriceRow{}
+	found := false
 	for _, c := range candidates {
-		if c.Price > maxPrice {
+		if !found || c.Price > maxPrice {
 			maxPrice = c.Price
+			picked = c
+			found = true
 		}
 	}
-	return maxPrice
+	return picked, found
+}
+
+// selectRepresentativePrice 代表价选择结果中的计费单价
+func selectRepresentativePrice(candidates []csvPriceRow) float64 {
+	row, ok := selectRepresentativeRow(candidates)
+	if !ok {
+		return 0
+	}
+	return row.Price
+}
+
+// rowDisplayPrice 返回价格行用于可读展示的原始标价（元）
+func rowDisplayPrice(r csvPriceRow) float64 {
+	if r.DisplayPrice != 0 {
+		return r.DisplayPrice
+	}
+	return r.Price
 }
 
 // buildFixedPricing 处理非 token 类模型：按单位优先级选代表价，生成 model_price。
 // ModelRatio 折扣机制仅作用于 tiered_expr 结算，固定价模型折扣直接折进 model_price。
+// 计费价按导入单位换算后的单价写入，展示价保留文件中的原始标价。
 func buildFixedPricing(modelID string, rows []csvPriceRow, discount float64, result *csvConvertResult) {
 	byUnit := make(map[string][]csvPriceRow)
 	for _, r := range rows {
@@ -1038,9 +1093,17 @@ func buildFixedPricing(modelID string, rows []csvPriceRow, discount float64, res
 		if !ok {
 			continue
 		}
-		price := selectRepresentativePrice(candidates) * discount
-		result.modelPrices[modelID] = roundRatioValue(price)
-		result.setDisplayPrice(modelID, "model_price", fmt.Sprintf("%s 元/%s", formatPrice(price), unit))
+		row, found := selectRepresentativeRow(candidates)
+		if !found {
+			continue
+		}
+		// 同理不做四舍五入，固定价展示时要乘回汇率还原成文件里的元价
+		result.modelPrices[modelID] = row.Price * discount
+		result.setDisplayPrice(
+			modelID,
+			"model_price",
+			fmt.Sprintf("%s 元/%s", formatPrice(rowDisplayPrice(row)*discount), unit),
+		)
 		return
 	}
 }
@@ -1067,23 +1130,63 @@ func buildModelPricing(modelID string, rows []csvPriceRow, result *csvConvertRes
 	}
 }
 
-// convertCSVToRatioData 将 CSV 内容转换为同步数据格式，仅保留 localModels 中存在的模型
-func convertCSVToRatioData(reader io.Reader, localModels map[string]bool, ctx context.Context) (map[string]any, map[string]map[string]any, []string, []modelParseIssue, error) {
+// convertCSVToRatioData 将 CSV 内容转换为同步数据格式，仅保留 localModels 中存在的模型。
+// priceScale 为标价到内部美元计价单位的换算系数（1 表示文件按美元解释）。
+func convertCSVToRatioData(reader io.Reader, localModels map[string]bool, ctx context.Context, priceScale float64) (map[string]any, map[string]map[string]any, []string, []modelParseIssue, error) {
 	rows, _, err := parseCSVRows(reader, ctx)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	return convertRowsToRatioData(rows, localModels, ctx)
+	return convertRowsToRatioData(rows, localModels, ctx, priceScale)
+}
+
+// csvImportPriceScale 根据导入货币单位给出标价换算系数。
+// unit 为 USD 时按美元原样使用；CNY/SITE 时按站点美元汇率换算成内部计价单位；
+// 未指定时跟随站点货币展示设置，人民币站点默认按元解释文件标价。
+func csvImportPriceScale(unit string) float64 {
+	normalized := strings.ToUpper(strings.TrimSpace(unit))
+	switch normalized {
+	case "USD":
+		return 1
+	case "", "CNY", "SITE":
+	default:
+		return 1
+	}
+	if normalized == "" && !operation_setting.IsCNYDisplay() {
+		return 1
+	}
+	rate := operation_setting.USDExchangeRate
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		return 1
+	}
+	return 1 / rate
+}
+
+// scaleCSVPriceRows 把价格行的标价换算成计费单价，同时保留原始标价用于展示。
+func scaleCSVPriceRows(rows []csvPriceRow, priceScale float64) []csvPriceRow {
+	if priceScale == 1 || len(rows) == 0 {
+		return rows
+	}
+	scaled := make([]csvPriceRow, len(rows))
+	copy(scaled, rows)
+	for i := range scaled {
+		scaled[i].DisplayPrice = scaled[i].Price
+		// 不做四舍五入：保留完整精度，展示时再乘回汇率才能还原文件里的原价，
+		// 否则 96 元会变成 96.0000005 这类尾巴
+		scaled[i].Price = scaled[i].Price * priceScale
+	}
+	return scaled
 }
 
 // convertRowsToRatioData 将解析出的价格行转换为同步数据格式，仅保留 localModels 中存在的模型。
 // 返回的 map key 与 pricingSyncFields 对齐，可直接交给 buildDifferences 复用；
 // 同时返回每个模型各字段的可读价格展示内容，供差异对比界面展示；
 // parseIssues 返回存在被跳过价格行的模型及原因（解析缺口，前端据此提示）。
-func convertRowsToRatioData(rows []csvPriceRow, localModels map[string]bool, ctx context.Context) (map[string]any, map[string]map[string]any, []string, []modelParseIssue, error) {
+func convertRowsToRatioData(rows []csvPriceRow, localModels map[string]bool, ctx context.Context, priceScale float64) (map[string]any, map[string]map[string]any, []string, []modelParseIssue, error) {
 	if len(rows) == 0 {
 		return nil, nil, nil, nil, fmt.Errorf("文件中无有效数据行")
 	}
+	rows = scaleCSVPriceRows(rows, priceScale)
 
 	modelRows := make(map[string][]csvPriceRow)
 	for _, r := range rows {
@@ -1249,7 +1352,9 @@ func FetchCSVUpstreamRatios(c *gin.Context) {
 		return
 	}
 
-	converted, displayPrices, skippedModels, parseIssues, err := convertRowsToRatioData(rows, localModels, c.Request.Context())
+	// 文件标价单位由调用方声明：USD 表示原样按美元使用，其余按站点货币（元）换算
+	priceScale := csvImportPriceScale(c.Request.FormValue("price_unit"))
+	converted, displayPrices, skippedModels, parseIssues, err := convertRowsToRatioData(rows, localModels, c.Request.Context(), priceScale)
 	// 折扣覆盖语义仅在文件明确带折扣列时生效：无折扣列的文件不应清除已有折扣
 	if err == nil && discountColPresent {
 		injectDiscountClearRows(converted, localData)
@@ -1264,6 +1369,8 @@ func FetchCSVUpstreamRatios(c *gin.Context) {
 		data map[string]any
 	}{{name: csvImportChannelName, data: converted}}
 	differences := buildDifferences(localData, successfulChannels)
+	inherited := inheritedBillingExpressions(model.GetPricing(), differences, localData)
+	prices := buildPricingSyncPrices(localData, successfulChannels, differences, inherited)
 
 	logger.LogInfo(c.Request.Context(), fmt.Sprintf("定价文件导入解析完成: 跳过 %d 个渠道中不存在的模型", len(skippedModels)))
 
@@ -1271,6 +1378,7 @@ func FetchCSVUpstreamRatios(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"differences": differences,
+			"prices":      prices,
 			"test_results": []dto.TestResult{{
 				Name:   csvImportChannelName,
 				Status: "success",

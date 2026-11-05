@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { formatPricingNumber } from '@/features/system-settings/models/pricing-format'
-import type { CurrencyConfig } from '@/stores/system-config-store'
+import {
+  useSystemConfigStore,
+  type CurrencyConfig,
+} from '@/stores/system-config-store'
 
 export type PricingCurrency = {
   label: string
@@ -66,4 +69,19 @@ export function formatPricingAmount(
   const amount = Number(value) * currency.exchangeRate
   if (!Number.isFinite(amount)) return '—'
   return `${currency.symbol}${formatPricingNumber(amount)}`
+}
+
+/**
+ * Site pricing currency for read-only price displays.
+ *
+ * USD and token display modes fall back to USD, so prices are never rendered as
+ * token counts. Use this instead of `getSitePricingCurrency` when the caller has
+ * no USD/currency preference switch.
+ */
+export function useSitePricingCurrency(): PricingCurrency {
+  const config = useSystemConfigStore((state) => state.config.currency)
+  const siteCurrency = getSitePricingCurrency(config)
+  return isValidPricingCurrency(siteCurrency)
+    ? siteCurrency
+    : USD_PRICING_CURRENCY
 }

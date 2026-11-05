@@ -26,14 +26,20 @@ type PricingPreferences = {
   setCurrency: (currency: PricingCurrencyPreference) => void
 }
 
+// Bump when the default unit changes so existing browsers follow the new one.
+const PRICING_PREFERENCES_VERSION = 2
+
 export const usePricingPreferencesStore = create<PricingPreferences>()(
   persist(
     (set) => ({
-      currency: 'USD',
+      currency: 'site',
       setCurrency: (currency) => set({ currency }),
     }),
     {
       name: 'model-pricing-preferences',
+      version: PRICING_PREFERENCES_VERSION,
+      // v2 起默认按站点货币录入与导入；旧缓存一律迁移到站点货币
+      migrate: () => ({ currency: 'site' as PricingCurrencyPreference }),
       partialize: (state) => ({ currency: state.currency }),
     }
   )

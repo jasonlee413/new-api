@@ -7318,6 +7318,14 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Only models that appear in an enabled channel or already have local pricing are matched": "Сопоставляются только модели из включённых каналов или уже настроенные локально",
+    "Rows with combined conditions, unrecognized types or unrecognized units are skipped, so the affected models may keep incomplete pricing": "Строки с комбинированными условиями, нераспознанными типами или единицами пропускаются, поэтому цена затронутых моделей может остаться неполной",
+    "Unsupported combined condition: {{detail}}": "Неподдерживаемое комбинированное условие: {{detail}}",
+    "Unrecognized price type: {{detail}}": "Нераспознанный тип цены: {{detail}}",
+    "Invalid time condition: {{detail}}": "Недопустимое условие времени: {{detail}}",
+    "Inconsistent time range for the same label: {{detail}}": "Несогласованный временной диапазон для одной метки: {{detail}}",
+    "Pricing expression failed to compile: {{detail}}": "Не удалось скомпилировать выражение тарификации: {{detail}}",
+    "No pricing rule produced from this file": "Из этого файла не создано ни одного правила тарификации"
   }
 }

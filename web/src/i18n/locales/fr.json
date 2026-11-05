@@ -7318,6 +7318,14 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Only models that appear in an enabled channel or already have local pricing are matched": "Seuls les modèles présents dans un canal activé ou déjà configurés localement sont pris en compte",
+    "Rows with combined conditions, unrecognized types or unrecognized units are skipped, so the affected models may keep incomplete pricing": "Les lignes avec conditions combinées, types ou unités non reconnus sont ignorées, le prix des modèles concernés peut rester incomplet",
+    "Unsupported combined condition: {{detail}}": "Condition combinée non prise en charge : {{detail}}",
+    "Unrecognized price type: {{detail}}": "Type de prix non reconnu : {{detail}}",
+    "Invalid time condition: {{detail}}": "Condition horaire invalide : {{detail}}",
+    "Inconsistent time range for the same label: {{detail}}": "Plage horaire incohérente pour un même libellé : {{detail}}",
+    "Pricing expression failed to compile: {{detail}}": "Échec de compilation de l'expression de tarification : {{detail}}",
+    "No pricing rule produced from this file": "Aucune règle de tarification générée à partir de ce fichier"
   }
 }

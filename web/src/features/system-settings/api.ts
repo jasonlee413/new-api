@@ -142,9 +142,11 @@ export async function fetchUpstreamRatios(request: FetchUpstreamRatiosRequest) {
   return res.data
 }
 
-export async function uploadPricingCSV(file: File) {
+// priceUnit 声明文件标价的货币：'USD' 原样按美元导入，'CNY' 按站点汇率换算成内部美元计价
+export async function uploadPricingCSV(file: File, priceUnit: 'USD' | 'CNY') {
   const formData = new FormData()
   formData.append('file', file)
+  formData.append('price_unit', priceUnit)
   const res = await api.post<UpstreamRatiosResponse>(
     '/api/ratio_sync/fetch_csv',
     formData,

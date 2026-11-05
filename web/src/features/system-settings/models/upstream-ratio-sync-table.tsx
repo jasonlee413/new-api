@@ -58,6 +58,7 @@ export type PricingSyncRow = {
 type UpstreamRatioSyncTableProps = {
   prices: PricingSyncModels
   toolbar?: ReactNode
+  notices?: ReactNode
   differences: DifferencesMap
   selectedSources: PricingSourceSelections
   isDisabled: boolean
@@ -253,6 +254,7 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
             USD / {t('1M token')}
           </span>
         </div>
+        {props.notices}
         {content}
         <div className='shrink-0'>
           <DataTablePagination table={table} />

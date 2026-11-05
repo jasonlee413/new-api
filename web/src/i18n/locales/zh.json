@@ -7347,6 +7347,14 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "Only models that appear in an enabled channel or already have local pricing are matched": "只会匹配启用渠道中出现的模型，或本地已经配置过价格的模型",
+    "Rows with combined conditions, unrecognized types or unrecognized units are skipped, so the affected models may keep incomplete pricing": "带组合条件、类型或单位无法识别的价格行会被跳过，相关模型的价格可能不完整",
+    "Unsupported combined condition: {{detail}}": "不支持的组合条件：{{detail}}",
+    "Unrecognized price type: {{detail}}": "无法识别的价格类型：{{detail}}",
+    "Invalid time condition: {{detail}}": "时段条件无效：{{detail}}",
+    "Inconsistent time range for the same label: {{detail}}": "同一时段标签的时间范围不一致：{{detail}}",
+    "Pricing expression failed to compile: {{detail}}": "计费表达式编译失败：{{detail}}",
+    "No pricing rule produced from this file": "未从该文件生成任何计费规则"
   }
 }

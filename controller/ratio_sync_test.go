@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -139,4 +140,57 @@ func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
 	assert.Equal(t, float64(4), response.Data.Prices["sync-token"].Upstreams["Expressions(1)"]["completion_ratio"])
 	assert.Equal(t, float64(0), response.Data.Prices["sync-token"].Upstreams["Expressions(1)"]["cache_ratio"])
 	assert.Equal(t, float64(0), response.Data.Prices["sync-free"].Upstreams["Legacy(2)"]["model_ratio"])
+}
+
+func TestPricingSyncPricesPreserveUnchangedFields(t *testing.T) {
+	local := map[string]any{
+		"billing_mode": map[string]string{"expression": "tiered_expr"},
+		"billing_expr": map[string]string{"expression": "p * 1"},
+		"model_ratio": map[string]float64{"token": 0.5},
+	}
+	source := map[string]any{
+		"billing_mode": map[string]string{"expression": "tiered_expr", "token": "tiered_expr", "inherited": "tiered_expr"},
+		"billing_expr": map[string]string{"expression": "p * 2", "token": "p * 3", "inherited": "p * 4"},
+		"model_price":  map[string]float64{"expression": 9},
+	}
+	channels := []struct {
+		name string
+		data map[string]any
+	}{{name: csvImportChannelName, data: source}}
+	differences := buildDifferences(local, channels)
+	require.Contains(t, differences["expression"], "billing_expr")
+	require.NotContains(t, differences["expression"], "billing_mode")
+	require.NotContains(t, differences["token"], "model_ratio")
+	prices := buildPricingSyncPrices(local, channels, differences, map[string]string{"inherited": "p * 1"})
+	assert.Equal(t, map[string]any{"billing_mode": "tiered_expr", "billing_expr": "p * 1"}, prices["expression"].Current)
+	assert.Equal(t, map[string]any{"billing_mode": "tiered_expr", "billing_expr": "p * 2"}, prices["expression"].Upstreams[csvImportChannelName])
+	assert.Equal(t, map[string]any{"billing_mode": "ratio", "model_ratio": float64(0.5)}, prices["token"].Current)
+	assert.Equal(t, map[string]any{"billing_mode": "tiered_expr", "billing_expr": "p * 3"}, prices["token"].Upstreams[csvImportChannelName])
+	assert.Equal(t, map[string]any{"billing_mode": "tiered_expr", "billing_expr": "p * 1"}, prices["inherited"].Current)
+	assert.Empty(t, buildPricingSyncPrices(local, channels, nil, nil))
+}
+
+func TestInheritedBillingExpressions(t *testing.T) {
+	expression := `tier("standard", p * 3 + c * 15)`
+	differences := map[string]map[string]dto.DifferenceItem{
+		"plugin-priced": {"model_ratio": {}},
+		"model-priced":  {"model_ratio": {}},
+		"not-in-table":  {"model_ratio": {}},
+	}
+	localData := map[string]any{
+		billing_setting.BillingExprField: map[string]any{"model-priced": expression},
+	}
+	items := []model.Pricing{
+		{
+			ModelName: "plugin-priced",
+			BillingPluginVariants: []model.PricingPluginVariant{
+				{BillingMode: billing_setting.BillingModeTieredExpr, BillingExpr: expression},
+			},
+		},
+		{ModelName: "model-priced", BillingExpr: expression},
+		{ModelName: "not-in-table", BillingExpr: expression},
+	}
+
+	// 只有“广场上有、模型级配置里没有”的模型才需要补齐，且仅限本次同步表里出现的模型
+	assert.Equal(t, map[string]string{"plugin-priced": expression}, inheritedBillingExpressions(items, differences, localData))
 }

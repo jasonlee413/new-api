@@ -198,6 +198,34 @@ func effectivePricingSyncData(data map[string]any) map[string]any {
 	return result
 }
 
+// inheritedBillingExpressions 收集“广场上有、模型级配置里没有”的计费表达式。
+// provider 插件级覆盖和别名指向的声明模型表达式都参与实际计费，模型广场按生效价格展示，
+// 同步表只看模型级配置就会把这类模型误报成“未设置价格”。
+func inheritedBillingExpressions(items []model.Pricing, differences map[string]map[string]dto.DifferenceItem, localData map[string]any) map[string]string {
+	configured := valueMap(localData[billing_setting.BillingExprField])
+	inherited := make(map[string]string)
+	for _, item := range items {
+		if _, listed := differences[item.ModelName]; !listed {
+			continue
+		}
+		if _, ok := configured[item.ModelName]; ok {
+			continue
+		}
+		expression := strings.TrimSpace(item.BillingExpr)
+		if expression == "" {
+			for _, variant := range item.BillingPluginVariants {
+				if expression = strings.TrimSpace(variant.BillingExpr); expression != "" {
+					break
+				}
+			}
+		}
+		if expression != "" {
+			inherited[item.ModelName] = expression
+		}
+	}
+	return inherited
+}
+
 func modelPricingSyncValues(data map[string]any, name string) map[string]any {
 	values := make(map[string]any)
 	for _, field := range pricingSyncFields {
@@ -598,15 +626,46 @@ func FetchUpstreamRatios(c *gin.Context) {
 	}
 
 	differences := buildDifferences(localData, successfulChannels)
-	type modelSyncPrices struct {
-		Current   map[string]any            `json:"current"`
-		Upstreams map[string]map[string]any `json:"upstreams"`
+	inherited := inheritedBillingExpressions(model.GetPricing(), differences, localData)
+	prices := buildPricingSyncPrices(localData, successfulChannels, differences, inherited)
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"differences":  differences,
+			"prices":       prices,
+			"test_results": testResults,
+		},
+	})
+}
+
+type modelSyncPrices struct {
+	Current   map[string]any            `json:"current"`
+	Upstreams map[string]map[string]any `json:"upstreams"`
+}
+
+func buildPricingSyncPrices(localData map[string]any, successfulChannels []struct {
+	name string
+	data map[string]any
+}, differences map[string]map[string]dto.DifferenceItem, inherited map[string]string) map[string]modelSyncPrices {
+	localData = effectivePricingSyncData(localData)
+	normalizedChannels := make([]struct {
+		name string
+		data map[string]any
+	}, 0, len(successfulChannels))
+	for _, channel := range successfulChannels {
+		channel.data = effectivePricingSyncData(channel.data)
+		normalizedChannels = append(normalizedChannels, channel)
 	}
 	prices := make(map[string]modelSyncPrices, len(differences))
 	for name, fields := range differences {
 		row := modelSyncPrices{Current: modelPricingSyncValues(localData, name), Upstreams: make(map[string]map[string]any)}
+		if expression, ok := inherited[name]; ok && len(row.Current) == 0 {
+			row.Current[billing_setting.BillingModeField] = billing_setting.BillingModeTieredExpr
+			row.Current[billing_setting.BillingExprField] = expression
+		}
 		_, expressionPriority := fields[billing_setting.BillingExprField]
-		for _, channel := range successfulChannels {
+		for _, channel := range normalizedChannels {
 			candidate := modelPricingSyncValues(channel.data, name)
 			if expressionPriority && candidate[billing_setting.BillingModeField] != billing_setting.BillingModeTieredExpr {
 				continue
@@ -620,15 +679,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 		}
 		prices[name] = row
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data": gin.H{
-			"differences":  differences,
-			"prices":       prices,
-			"test_results": testResults,
-		},
-	})
+	return prices
 }
 
 func buildDifferences(localData map[string]any, successfulChannels []struct {
