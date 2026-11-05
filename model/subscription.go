@@ -1555,60 +1555,65 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 		}
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error
-		})
-		}
+	})
+}
 
-		// SyncPlanQuotaToActiveSubscriptionsTx 把套餐总额度同步到该套餐下所有有效订阅
-		// （status=active 且未到期），返回受影响的订阅数量。totalAmount 为 0 表示无限额度；
-		// totalAmount > 0 且某订阅已用额度超额时，其 amount_used 被截断为 totalAmount，
-		// 避免出现 used > total 的非法状态导致该订阅无法继续消费。
-		func SyncPlanQuotaToActiveSubscriptionsTx(tx *gorm.DB, planId int, totalAmount int64, now int64) (int, error) {
-			if tx == nil {
-				return 0, errors.New("tx is nil")
-			}
-			if planId <= 0 {
-				return 0, errors.New("invalid plan id")
-			}
-			if totalAmount < 0 {
-				return 0, errors.New("invalid total amount")
-			}
+// SyncPlanQuotaToActiveSubscriptionsTx 把套餐总额度同步到该套餐下所有有效订阅
+// （status=active 且未到期），返回受影响的订阅数量。totalAmount 为 0 表示无限额度；
+// totalAmount > 0 且某订阅已用额度超额时，其 amount_used 被截断为 totalAmount，
+// 避免出现 used > total 的非法状态导致该订阅无法继续消费。
+//
+// 计数与更新必须各自使用独立的查询链：复用同一个链式 *gorm.DB 会把上一次查询
+// 残留的子句带进 UPDATE，生成 UPDATE ... FROM user_subscriptions，
+// 在 SQLite/PostgreSQL 上触发 "table name specified more than once"。
+func SyncPlanQuotaToActiveSubscriptionsTx(tx *gorm.DB, planId int, totalAmount int64, now int64) (int, error) {
+	if tx == nil {
+		return 0, errors.New("tx is nil")
+	}
+	if planId <= 0 {
+		return 0, errors.New("invalid plan id")
+	}
+	if totalAmount < 0 {
+		return 0, errors.New("invalid total amount")
+	}
 
-			query := tx.Model(&UserSubscription{}).
-			Where("plan_id = ? AND status = ? AND end_time > ?", planId, "active", now)
+	var count int64
+	if err := tx.Model(&UserSubscription{}).
+		Where("plan_id = ? AND status = ? AND end_time > ?", planId, "active", now).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		return 0, nil
+	}
 
-		var count int64
-		if err := query.Count(&count).Error; err != nil {
-			return 0, err
-		}
-		if count == 0 {
-			return 0, nil
-		}
-
-		if err := query.Updates(map[string]interface{}{
+	if err := tx.Model(&UserSubscription{}).
+		Where("plan_id = ? AND status = ? AND end_time > ?", planId, "active", now).
+		Updates(map[string]any{
 			"amount_total": totalAmount,
 			"updated_at":   common.GetTimestamp(),
 		}).Error; err != nil {
+		return 0, err
+	}
+
+	if totalAmount > 0 {
+		var overused []UserSubscription
+		if err := lockForUpdate(tx).
+			Where("plan_id = ? AND status = ? AND end_time > ? AND amount_used > ?", planId, "active", now, totalAmount).
+			Find(&overused).Error; err != nil {
 			return 0, err
 		}
-
-		if totalAmount > 0 {
-			var overused []UserSubscription
-			if err := lockForUpdate(tx).
-				Where("plan_id = ? AND status = ? AND end_time > ? AND amount_used > ?", planId, "active", now, totalAmount).
-				Find(&overused).Error; err != nil {
+		for i := range overused {
+			if err := tx.Model(&UserSubscription{}).
+				Where("id = ?", overused[i].Id).
+				Updates(map[string]any{
+					"amount_used": totalAmount,
+					"updated_at":  common.GetTimestamp(),
+				}).Error; err != nil {
 				return 0, err
 			}
-			for i := range overused {
-				if err := tx.Model(&UserSubscription{}).
-					Where("id = ?", overused[i].Id).
-					Updates(map[string]interface{}{
-						"amount_used": totalAmount,
-						"updated_at":  common.GetTimestamp(),
-					}).Error; err != nil {
-					return 0, err
-				}
-			}
 		}
+	}
 
-		return int(count), nil
-		}
+	return int(count), nil
+}
