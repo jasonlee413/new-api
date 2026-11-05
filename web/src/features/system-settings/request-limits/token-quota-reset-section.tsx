@@ -195,7 +195,7 @@ export function TokenQuotaResetSection({
             name='token_setting.quota_reset_period'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Reset period')}</FormLabel>
+                <FormLabel>{t('Reset Period')}</FormLabel>
                 <Select
                   items={PERIOD_OPTIONS.map((option) => ({
                     value: option.value,
