@@ -17,7 +17,7 @@
 services:
   new-api:
   # image: calciumion/new-api:latest
-    image: sdk.wdyxgames.com:11111/extend/new-api:1.6
+    image: sdk.wdyxgames.com:11111/extend/new-api:${VERSION}
     container_name: new-api
     restart: always
     command: --log-dir /app/logs
@@ -27,6 +27,7 @@ services:
       - ./data:/data
       - ./logs:/app/logs
     environment:
+      - VERSION=v${VERSION}
       - SQL_DSN=postgresql://root:3b2ad8123541448a@postgres:5432/new-api
 #      - SQL_DSN=root:123456@tcp(mysql:3306)/new-api  # Point to the mysql service, uncomment if using MySQL
 #      - LOG_SQL_DSN=postgresql://root:123456@postgres:5432/new-api-log # OPTIONAL: If you want a separate database for logging, uncomment and set this
