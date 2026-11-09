@@ -89,8 +89,13 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
-		sendResponsesStreamData(c, streamResponse, data)
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		switch streamResponse.Type {
+		case "response.completed", "response.done", "response.failed", "response.incomplete",
+			"response.cancelled", "response.canceled", "response.error", "error":
+			sr.Done()
+		}
+		sendResponsesStreamData(c, streamResponse, data)
 	})
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)

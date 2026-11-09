@@ -1,11 +1,14 @@
 package claude
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -19,6 +22,105 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type claudeStreamCancelRecorder struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+	marker string
+}
+
+func (r *claudeStreamCancelRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	if strings.Contains(r.Body.String(), r.marker) {
+		r.cancel()
+	}
+}
+
+func TestClaudeStreamHandlerTerminalAndDisconnect(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	for _, tc := range []struct {
+		name          string
+		lastEvent     string
+		cancelMarker  string
+		wantEnd       relaycommon.StreamEndReason
+		wantCompleted bool
+		wantError     bool
+	}{
+		{name: "message stop closes upstream", lastEvent: `{"type":"message_stop"}`, wantEnd: relaycommon.StreamEndReasonDone, wantCompleted: true},
+		{name: "client cancels on message stop", lastEvent: `{"type":"message_stop"}`, cancelMarker: "event: message_stop", wantEnd: relaycommon.StreamEndReasonDone, wantCompleted: true},
+		{name: "client cancels before message stop", cancelMarker: "event: message_delta", wantEnd: relaycommon.StreamEndReasonClientGone},
+		{name: "upstream error remains failure", lastEvent: `{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}`, wantEnd: relaycommon.StreamEndReasonHandlerStop, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reader, writer := io.Pipe()
+			t.Cleanup(func() {
+				_ = reader.Close()
+				_ = writer.Close()
+			})
+			recorder := httptest.NewRecorder()
+			var responseWriter http.ResponseWriter = recorder
+			if tc.cancelMarker != "" {
+				responseWriter = &claudeStreamCancelRecorder{ResponseRecorder: recorder, cancel: cancel, marker: tc.cancelMarker}
+			}
+			c, _ := gin.CreateTestContext(responseWriter)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)
+			info := &relaycommon.RelayInfo{
+				RelayFormat: types.RelayFormatClaude,
+				IsStream:    true,
+				DisablePing: true,
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "deepseek-v4.1-flash-1017"},
+			}
+			var usage *dto.Usage
+			var apiErr *types.NewAPIError
+			done := make(chan struct{})
+			go func() {
+				usage, apiErr = ClaudeStreamHandler(c, &http.Response{Body: reader}, info)
+				close(done)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				_ = reader.Close()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Error("stream handler did not exit during cleanup")
+				}
+			})
+			_, err := fmt.Fprint(writer, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"deepseek-v4.1-flash-1017\",\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":50}}\n\n")
+			require.NoError(t, err)
+			if tc.lastEvent != "" {
+				_, err = fmt.Fprintf(writer, "data: %s\n\n", tc.lastEvent)
+				require.NoError(t, err)
+			}
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("handler waited for upstream EOF after terminal event or disconnect")
+			}
+			assert.Equal(t, tc.wantEnd, info.StreamStatus.EndReason)
+			assert.Equal(t, tc.wantCompleted, info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted))
+			assert.Equal(t, tc.wantError, apiErr != nil)
+			if !tc.wantError {
+				require.NotNil(t, usage)
+				assert.Equal(t, 100, usage.PromptTokens)
+				assert.Equal(t, 50, usage.CompletionTokens)
+			}
+			if tc.wantCompleted {
+				assert.Contains(t, recorder.Body.String(), "event: message_stop")
+				assert.Contains(t, recorder.Body.String(), tc.lastEvent)
+				assert.True(t, info.StreamStatus.IsNormalEnd())
+				assert.False(t, info.StreamStatus.HasErrors())
+			}
+			_, err = writer.Write([]byte("data: late\n"))
+			assert.ErrorIs(t, err, io.ErrClosedPipe)
+		})
+	}
+}
 
 func commonPointer[T any](value T) *T {
 	return &value

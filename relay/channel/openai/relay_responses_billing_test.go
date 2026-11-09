@@ -2,12 +2,15 @@ package openai
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -20,6 +23,142 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type responsesCancelRecorder struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+	marker string
+}
+
+func (r *responsesCancelRecorder) Flush() {
+	r.ResponseRecorder.Flush()
+	if strings.Contains(r.Body.String(), r.marker) {
+		r.cancel()
+	}
+}
+
+func TestOaiResponsesStreamHandlerTerminalAndDisconnect(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	for _, tc := range []struct {
+		event   string
+		outcome relaycommon.ResponseOutcome
+	}{
+		{"response.completed", relaycommon.ResponseOutcomeCompleted},
+		{"response.done", relaycommon.ResponseOutcomeCompleted},
+		{"response.failed", relaycommon.ResponseOutcomeFailed},
+		{"response.incomplete", relaycommon.ResponseOutcomeIncomplete},
+		{"response.cancelled", relaycommon.ResponseOutcomeCancelled},
+		{"response.canceled", relaycommon.ResponseOutcomeCancelled},
+		{"response.error", relaycommon.ResponseOutcomeFailed},
+		{"error", relaycommon.ResponseOutcomeFailed},
+	} {
+		for _, cancelOnTerminal := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cancel=%t", tc.event, cancelOnTerminal), func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				reader, writer := io.Pipe()
+				t.Cleanup(func() { _ = writer.Close() })
+				recorder := httptest.NewRecorder()
+				var responseWriter http.ResponseWriter = recorder
+				if cancelOnTerminal {
+					responseWriter = &responsesCancelRecorder{ResponseRecorder: recorder, cancel: cancel, marker: "event: " + tc.event + "\n"}
+				}
+				c, _ := gin.CreateTestContext(responseWriter)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
+				info := &relaycommon.RelayInfo{
+					RelayFormat: types.RelayFormatOpenAIResponses,
+					DisablePing: true,
+					ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-5.1"},
+				}
+				var usage *dto.Usage
+				var apiErr *types.NewAPIError
+				done := make(chan struct{})
+				go func() {
+					usage, apiErr = OaiResponsesStreamHandler(c, info, &http.Response{Body: reader})
+					close(done)
+				}()
+				t.Cleanup(func() {
+					cancel()
+					_ = reader.Close()
+					select {
+					case <-done:
+					case <-time.After(2 * time.Second):
+						t.Error("stream handler did not exit during cleanup")
+					}
+				})
+				payload := fmt.Sprintf(`{"type":%q,"response":{"usage":{"input_tokens":100,"output_tokens":50,"total_tokens":150},"incomplete_details":{"reason":"max_output_tokens"},"error":{"type":"server_error","code":"upstream_error","message":"failed"}}}`, tc.event)
+				_, err := fmt.Fprintf(writer, "data: %s\n\n", payload)
+				require.NoError(t, err)
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Fatal("handler waited for upstream EOF after terminal event")
+				}
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
+				assert.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
+				assert.Equal(t, string(tc.outcome), info.StreamStatus.ResponseOutcome())
+				assert.Contains(t, recorder.Body.String(), payload)
+				if tc.event != "error" && tc.event != "response.error" {
+					assert.Equal(t, 100, usage.PromptTokens)
+					assert.Equal(t, 50, usage.CompletionTokens)
+					assert.Equal(t, 150, usage.TotalTokens)
+				}
+				if tc.outcome == relaycommon.ResponseOutcomeIncomplete {
+					assert.Equal(t, "max_output_tokens", info.StreamStatus.OutcomeSnapshot().IncompleteReason)
+				}
+				if tc.outcome == relaycommon.ResponseOutcomeFailed {
+					assert.Equal(t, "upstream_error", info.StreamStatus.OutcomeSnapshot().ErrorCode)
+				}
+				_, err = writer.Write([]byte("data: late\n"))
+				assert.ErrorIs(t, err, io.ErrClosedPipe)
+			})
+		}
+	}
+}
+
+func TestOaiResponsesStreamHandlerWithoutTerminal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	for _, disconnect := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disconnect=%t", disconnect), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			recorder := httptest.NewRecorder()
+			var responseWriter http.ResponseWriter = recorder
+			if disconnect {
+				responseWriter = &responsesCancelRecorder{ResponseRecorder: recorder, cancel: cancel, marker: "event: response.output_text.delta"}
+			}
+			c, _ := gin.CreateTestContext(responseWriter)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
+			info := &relaycommon.RelayInfo{DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-5.1"}}
+			body := io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"))
+			if disconnect {
+				reader, writer := io.Pipe()
+				body = reader
+				t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+				go func() {
+					_, _ = fmt.Fprint(writer, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n")
+				}()
+			}
+			_, apiErr := OaiResponsesStreamHandler(c, info, &http.Response{Body: body})
+			require.Nil(t, apiErr)
+			wantEnd := relaycommon.StreamEndReasonEOF
+			if disconnect {
+				wantEnd = relaycommon.StreamEndReasonClientGone
+			}
+			assert.Equal(t, wantEnd, info.StreamStatus.EndReason)
+			assert.Empty(t, info.StreamStatus.ResponseOutcome())
+			assert.True(t, info.StreamStatus.OutcomeSnapshot().ExpectsTerminal)
+		})
+	}
+}
 
 func TestOaiResponsesHandlerCountsOutputCallsNotDeclarations(t *testing.T) {
 	gin.SetMode(gin.TestMode)
