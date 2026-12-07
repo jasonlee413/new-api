@@ -135,6 +135,83 @@ describe('shared model pricing', () => {
     })
   })
 
+  it('applies the imported discount together with an expression', () => {
+    const options = pricingOptions({
+      ModelRatio: '{"example":1}',
+      BillingMode: '{"example":"ratio"}',
+    })
+    const expression = 'tier("base", p * 71.2 + c * 356)'
+    const after = applyPriceSyncSelections(options, {
+      example: { billing_expr: expression, model_ratio: 0.86 },
+    })
+    expect(JSON.parse(after.ModelRatio)).toEqual({ example: 0.86 })
+    expect(JSON.parse(after['billing_setting.billing_mode'])).toEqual({
+      example: 'tiered_expr',
+    })
+    expect(JSON.parse(after['billing_setting.billing_expr'])).toEqual({
+      example: expression,
+    })
+  })
+
+  it.each([
+    {
+      label: 'preserves the current discount when omitted',
+      discount: undefined,
+      expected: 0.86,
+    },
+    {
+      label: 'updates a changed discount',
+      discount: 0.7,
+      expected: 0.7,
+    },
+    {
+      label: 'clears the current discount when explicitly set to 1',
+      discount: 1,
+      expected: 1,
+    },
+  ])('$label when syncing expression pricing', ({ discount, expected }) => {
+    const original = 'tier("base", p * 2)'
+    const expression = 'tier("base", p * 3)'
+    const mode = 'billing_setting.billing_mode'
+    const expr = 'billing_setting.billing_expr'
+    const configured = {
+      ModelRatio: 0.86,
+      CompletionRatio: 2,
+      [mode]: 'tiered_expr',
+      [expr]: original,
+    }
+    const options = pricingOptions({
+      ModelRatio: '{"example":0.86}',
+      CompletionRatio: '{"example":2}',
+      [mode]: '{"example":"tiered_expr"}',
+      [expr]: JSON.stringify({ example: original }),
+    })
+    const snapshot: ModelPricingConfig = {
+      options,
+      empty_version: 'empty',
+      entries: [
+        {
+          model_name: 'example',
+          version: 'v1',
+          configured,
+          effective: configured,
+        },
+      ],
+    }
+
+    const source: Record<string, string | number> = { billing_expr: expression }
+    if (discount !== undefined) source.model_ratio = discount
+    const after = applyPriceSyncSelections(options, { example: source })
+
+    expect(buildPricingChanges(snapshot, options, after)).toEqual([
+      {
+        model_name: 'example',
+        expected_version: 'v1',
+        pricing: { ...configured, [expr]: expression, ModelRatio: expected },
+      },
+    ])
+  })
+
   it('rejects invalid prices instead of silently coercing them', () => {
     for (const price of ['-1', 'NaN', 'Infinity', 'invalid']) {
       expect(() =>

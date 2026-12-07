@@ -23,11 +23,15 @@ import { StaticDataTable } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 
+import { SyncPriceDiscount } from './upstream-price-cells'
+
 export type ConflictItem = {
   channel: string
   model: string
-  current: string
-  newVal: string
+  current?: string
+  currentDiscount?: number
+  newVal?: string
+  newDiscount?: number
 }
 type ConflictConfirmDialogProps = {
   open: boolean
@@ -83,19 +87,28 @@ export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
           {
             id: 'current',
             header: t('Current Billing'),
-            cell: (conflict) => (
-              <pre className='text-sm whitespace-pre-wrap'>
-                {conflict.current}
-              </pre>
-            ),
+            cell: (conflict) =>
+              conflict.current !== undefined && (
+                <div>
+                  <SyncPriceDiscount discount={conflict.currentDiscount} />
+                  <pre className='text-sm whitespace-pre-wrap'>
+                    {conflict.current}
+                  </pre>
+                </div>
+              ),
           },
           {
             id: 'new',
             header: t('Change To'),
             cell: (conflict) => (
-              <pre className='text-sm whitespace-pre-wrap'>
-                {conflict.newVal}
-              </pre>
+              <div>
+                <SyncPriceDiscount discount={conflict.newDiscount} />
+                {conflict.newVal !== undefined && (
+                  <pre className='text-sm whitespace-pre-wrap'>
+                    {conflict.newVal}
+                  </pre>
+                )}
+              </div>
             ),
           },
         ]}

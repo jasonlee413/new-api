@@ -253,10 +253,14 @@ export function applyPricingDraft(
 function applyPricingValues(
   options: PricingOptions,
   values: PricingValues,
-  names: string[]
+  names: string[],
+  preserveUnspecified = false
 ): PricingOptions {
   return Object.fromEntries(
     PRICING_KEYS.map((key) => {
+      if (preserveUnspecified && values[key] === undefined) {
+        return [key, options[key]]
+      }
       const map = JSON.parse(options[key] ?? '{}') as Record<
         string,
         number | string
@@ -328,6 +332,9 @@ export function applyPriceSyncSelections(
   options: PricingOptions,
   selections: Record<string, Record<string, number | string>>
 ): PricingOptions {
+  const currentModes = JSON.parse(
+    options['billing_setting.billing_mode'] ?? '{}'
+  ) as Record<string, string>
   let result = options
   for (const [name, fields] of Object.entries(selections)) {
     const next: PricingValues = {}
@@ -337,6 +344,16 @@ export function applyPriceSyncSelections(
     if (expression) {
       next['billing_setting.billing_mode'] = 'tiered_expr'
       next['billing_setting.billing_expr'] = fields.billing_expr
+      // Expression pricing keeps model_ratio as its discount slot; the imported
+      // discount must be applied together with the expression. Values above 1
+      // are base multipliers, not discounts, and must not be applied as markup.
+      if (
+        typeof fields.model_ratio === 'number' &&
+        fields.model_ratio > 0 &&
+        fields.model_ratio <= 1
+      ) {
+        next['ModelRatio'] = fields.model_ratio
+      }
     } else {
       next['billing_setting.billing_mode'] = 'ratio'
       const fixed = fields.model_price !== undefined
@@ -361,7 +378,9 @@ export function applyPriceSyncSelections(
       // parentheses, which would otherwise produce another upstream diff.
       validated['billing_setting.billing_expr'] = fields.billing_expr
     }
-    result = applyPricingValues(result, validated, [name])
+    const preserveUnspecified =
+      expression && currentModes[name] === 'tiered_expr'
+    result = applyPricingValues(result, validated, [name], preserveUnspecified)
   }
   return result
 }

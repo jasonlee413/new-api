@@ -159,6 +159,27 @@ describe('expression price summaries', () => {
     }
   )
 
+  test('selects a bare token-price fallback outside a time condition', () => {
+    const source = 'hour("UTC") < 8 ? tier("discount", p*1) : (p*2 + cr*0)'
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr: source,
+    })
+    const summary = getDynamicPricingSummary(model, {
+      tokenUnit: 'M',
+      now: new Date('2026-12-01T08:00:00Z'),
+    })
+    expect(summary?.isSpecialExpression).toBe(false)
+    expect(summary?.primaryEntries[0].value).toBe(2)
+    expect(summary?.tiers).toMatchObject([
+      { label: 'discount', inputPrice: 1 },
+      { label: '', inputPrice: 2, cacheReadPrice: 0 },
+    ])
+    expect(
+      parseTiersFromExpr(source.replace('p*2 + cr*0', 'min(p*2, 2)'))
+    ).toEqual([])
+  })
+
   test('keeps the first token tier inside a time branch and leaves request multipliers separate', () => {
     const base =
       'hour("UTC") < 12 ? (len < 1000 ? tier("first", p * 4 + c * 12) : tier("cheaper", p * 2 + c * 6)) : tier("night", p * 1 + c * 3)'

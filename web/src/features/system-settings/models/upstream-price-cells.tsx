@@ -22,12 +22,17 @@ import { CopyButton } from '@/components/copy-button'
 import { StatusBadge } from '@/components/status-badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useSitePricingCurrency } from '@/features/model-pricing/currency'
+import { ModelDiscountBadge } from '@/features/pricing/components/model-discount-badge'
+import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 import type { PricingSyncValues } from '../types'
 import {
+  getSyncPriceDiscount,
+  getSyncedPriceDiscount,
   getSyncPriceKind,
   getSyncPriceLines,
+  isDiscountOnlyChange,
   getSyncExpressionPricing,
   getUpstreamDisplayName,
   sameSyncPrice,
@@ -35,21 +40,43 @@ import {
 } from './upstream-ratio-sync-helpers'
 import type { PricingSyncRow } from './upstream-ratio-sync-table'
 
+export function SyncPriceDiscount(props: { discount?: number }) {
+  const { t } = useTranslation()
+  if (props.discount === 1) {
+    return (
+      <span className='text-muted-foreground text-xs'>{t('No discount')}</span>
+    )
+  }
+  return <ModelDiscountBadge discount={props.discount} />
+}
+
 export function SyncPriceCell(props: {
   values: PricingSyncValues
   compareTo?: PricingSyncValues
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const currency = useSitePricingCurrency()
   const kind = getSyncPriceKind(props.values)
   if (kind === 'unset') {
     return <span className='text-muted-foreground'>{t('Unset price')}</span>
   }
+  if (
+    kind === 'expression' &&
+    props.compareTo &&
+    isDiscountOnlyChange(props.compareTo, props.values)
+  ) {
+    return (
+      <SyncPriceDiscount
+        discount={getSyncedPriceDiscount(props.compareTo, props.values)}
+      />
+    )
+  }
   if (kind === 'expression') {
     const parsed = getSyncExpressionPricing(
       String(props.values.billing_expr),
       t,
-      currency
+      currency,
+      toIntlLocale(i18n.resolvedLanguage || i18n.language)
     )
     return (
       <div className='min-w-0 flex-1 space-y-1'>
@@ -63,11 +90,21 @@ export function SyncPriceCell(props: {
             className='size-6'
             aria-label={t('Copy billing expression')}
           />
+          <SyncPriceDiscount
+            discount={
+              props.compareTo
+                ? getSyncedPriceDiscount(props.compareTo, props.values)
+                : getSyncPriceDiscount(props.values)
+            }
+          />
         </div>
         {parsed ? (
           <div className='space-y-2'>
-            {parsed.tiers.map((tier, index) => (
-              <div key={`${tier.label}-${index}`} className='space-y-1'>
+            {parsed.tiers.map((tier) => (
+              <div
+                key={`${tier.label}-${tier.condition}`}
+                className='space-y-1'
+              >
                 {parsed.tiers.length > 1 && (
                   <div className='text-muted-foreground text-xs!'>
                     {tier.condition || tier.label || t('Default')}
@@ -82,7 +119,14 @@ export function SyncPriceCell(props: {
               </div>
             )}
           </div>
-        ) : <code className='block text-xs! leading-relaxed break-all whitespace-pre-wrap'>{highlightExprDiff(String(props.values.billing_expr), props.compareTo?.billing_expr)}</code>}
+        ) : (
+          <code className='block text-xs! leading-relaxed break-all whitespace-pre-wrap'>
+            {highlightExprDiff(
+              String(props.values.billing_expr),
+              props.compareTo?.billing_expr
+            )}
+          </code>
+        )}
       </div>
     )
   }
@@ -107,14 +151,19 @@ function highlightExprDiff(expr: string, base: unknown) {
     word[0] === baseWords[i] ? (
       word[0]
     ) : (
-      <mark key={word.index} className='rounded-sm bg-amber-500/25 text-inherit'>
+      <mark
+        key={word.index}
+        className='rounded-sm bg-amber-500/25 text-inherit'
+      >
         {word[0]}
       </mark>
     )
   )
 }
 
-function SyncPriceMetrics(props: { lines: Array<{ label: string; value: string }> }) {
+function SyncPriceMetrics(props: {
+  lines: Array<{ label: string; value: string }>
+}) {
   return (
     <dl className='flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-2'>
       {props.lines.map((line) => (
@@ -211,7 +260,9 @@ export function SyncSourcePriceCell(props: {
           )}
         </div>
       )}
-      <SyncPriceCell values={values} compareTo={props.row.prices.current} />
+      {!(same && props.row.discountOnly) && (
+        <SyncPriceCell values={values} compareTo={props.row.prices.current} />
+      )}
     </div>
   )
 }

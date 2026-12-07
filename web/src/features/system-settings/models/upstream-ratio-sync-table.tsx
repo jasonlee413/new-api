@@ -44,6 +44,7 @@ import { SyncSourceHeader } from './upstream-price-cells'
 import { useUpstreamRatioSyncColumns } from './upstream-ratio-sync-columns'
 import {
   getSyncPriceKind,
+  isDiscountOnlyChange,
   sameSyncPrice,
   SyncPriceContext,
   type PricingSourceSelection,
@@ -54,6 +55,7 @@ export type PricingSyncRow = {
   model: string
   prices: PricingSyncModels[string]
   differences: DifferencesMap[string]
+  discountOnly: boolean
 }
 type UpstreamRatioSyncTableProps = {
   prices: PricingSyncModels
@@ -75,16 +77,22 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
   const rows = useMemo(
     () =>
       Object.entries(props.prices)
-        .filter(([, values]) =>
-          Object.values(values.upstreams).some(
-            (candidate) => !sameSyncPrice(values.current, candidate)
+        .flatMap(([model, prices]) => {
+          const changedPrices = Object.values(prices.upstreams).filter(
+            (candidate) => !sameSyncPrice(prices.current, candidate)
           )
-        )
-        .map(([model, prices]) => ({
-          model,
-          prices,
-          differences: props.differences[model],
-        }))
+          if (changedPrices.length === 0) return []
+          return [
+            {
+              model,
+              prices,
+              differences: props.differences[model],
+              discountOnly: changedPrices.every((candidate) =>
+                isDiscountOnlyChange(prices.current, candidate)
+              ),
+            },
+          ]
+        })
         .sort((a, b) => a.model.localeCompare(b.model)),
     [props.prices, props.differences]
   )
@@ -183,7 +191,7 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
         containerClassName='min-h-0 flex-1 rounded-md'
         tableContainerClassName='h-full min-h-0'
         tableHeaderClassName='[background-color:var(--table-header)]'
-          tableBodyClassName='[&>tr]:h-14'
+        tableBodyClassName='[&>tr]:h-14'
         splitHeaderScrollClassName='h-full'
         bodyContainerClassName='[scrollbar-gutter:stable]'
         splitHeader

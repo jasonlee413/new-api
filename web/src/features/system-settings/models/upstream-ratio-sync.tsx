@@ -40,6 +40,7 @@ import {
 } from '@/features/model-pricing/api'
 import { useSitePricingCurrency } from '@/features/model-pricing/currency'
 import { applyPriceSyncSelections } from '@/features/model-pricing/pricing'
+import { toIntlLocale } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -77,7 +78,10 @@ import {
 import { CsvParseNotices } from './csv-parse-notices'
 import {
   describeSyncPrice,
+  getSyncPriceDiscount,
+  getSyncedPriceDiscount,
   getUpstreamDisplayName,
+  isDiscountOnlyChange,
   type PricingSourceSelection,
   type PricingSourceSelections,
 } from './upstream-ratio-sync-helpers'
@@ -91,7 +95,7 @@ function getDefaultEndpointForChannel(channel: UpstreamChannel): string {
 }
 
 export function UpstreamRatioSync() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const currency = useSitePricingCurrency()
   // 导入文件标价按「定价货币」解释：站点货币为人民币时按元换算，否则原样按美元
   const pricingCurrencyPreference = usePricingPreferencesStore(
@@ -114,7 +118,6 @@ export function UpstreamRatioSync() {
   const [prices, setPrices] = useState<PricingSyncModels>({})
   const [selectedSources, setSelectedSources] =
     useState<PricingSourceSelections>({})
-  const [conflictItems, setConflictItems] = useState<ConflictItem[]>([])
   const [loadingBaseline, setLoadingBaseline] = useState(false)
   const [skippedModels, setSkippedModels] = useState<string[]>([])
   const [parseIssues, setParseIssues] = useState<ModelParseIssue[]>([])
@@ -344,25 +347,30 @@ export function UpstreamRatioSync() {
       return next
     })
   }, [])
-  const handleApplySync = () => {
-    const previews: ConflictItem[] = Object.entries(selectedSources).flatMap(
-      ([model, source]) => {
-        const row = prices[model]
-        const selected: PricingSyncValues | undefined = row?.upstreams[source]
-        if (!row || !selected) return []
-        return [
-          {
-            model,
-            channel: getUpstreamDisplayName(source, t),
-            current: describeSyncPrice(row.current, t, currency),
-            newVal: describeSyncPrice(selected, t, currency),
-          },
-        ]
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const conflictItems = useMemo<ConflictItem[]>(() => {
+    if (!conflictDialogOpen) return []
+    return Object.entries(selectedSources).flatMap(([model, source]) => {
+      const row = prices[model]
+      const selected: PricingSyncValues | undefined = row?.upstreams[source]
+      if (!row || !selected) return []
+      const channel = getUpstreamDisplayName(source, t)
+      const newDiscount = getSyncedPriceDiscount(row.current, selected)
+      if (isDiscountOnlyChange(row.current, selected)) {
+        return [{ model, channel, newDiscount }]
       }
-    )
-    setConflictItems(previews)
-    setConflictDialogOpen(true)
-  }
+      return [
+        {
+          model,
+          channel,
+          current: describeSyncPrice(row.current, t, currency, locale),
+          currentDiscount: getSyncPriceDiscount(row.current),
+          newVal: describeSyncPrice(selected, t, currency, locale),
+          newDiscount,
+        },
+      ]
+    })
+  }, [conflictDialogOpen, currency, locale, prices, selectedSources, t])
   const isLoading =
     loadingBaseline ||
     fetchMutation.isPending ||
@@ -451,7 +459,7 @@ export function UpstreamRatioSync() {
           )}
         </div>
         <Button
-          onClick={handleApplySync}
+          onClick={() => setConflictDialogOpen(true)}
           disabled={
             !pricingBaseline ||
             !Object.keys(selectedSources).length ||

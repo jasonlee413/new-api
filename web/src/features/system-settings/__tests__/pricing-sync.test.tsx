@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,7 +27,9 @@ import {
   waitFor,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import { useState } from 'react'
+import { I18nextProvider } from 'react-i18next'
 import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -34,6 +37,7 @@ import {
   applyPriceSyncSelections,
   pricingValuesByModel,
 } from '@/features/model-pricing/pricing'
+import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -46,6 +50,10 @@ import { UpstreamRatioSyncTable } from '../models/upstream-ratio-sync-table'
 import type { PricingSyncModels } from '../types'
 
 const expression = 'tier("base", p * 2 + c * 8 + cr * 0)'
+const monthDay = 'month("Asia/Shanghai") * 100 + day("Asia/Shanghai")'
+const minutes = 'hour("Asia/Shanghai") * 60 + minute("Asia/Shanghai")'
+const dateCondition = `(${monthDay} > 1014 || ${monthDay} == 1014 && ${minutes} >= 480) && (${monthDay} < 1201 || ${monthDay} == 1201 && ${minutes} < 480)`
+const scheduledExpression = `${dateCondition} ? tier("discount", p * 2 + c * 8 + cr * 0) : (p * 4 + c * 16 + cr * 0.4)`
 const differences = {
   m: {
     model_ratio: {
@@ -106,6 +114,33 @@ function TableFixture(props: { prices: PricingSyncModels }) {
 afterEach(cleanup)
 
 describe('pricing synchronization', () => {
+  it('keeps the raw condition when a date window uses a different end comparison', () => {
+    const condition = dateCondition.replace(
+      `${minutes} < 480`,
+      `${minutes} <= 480`
+    )
+    render(
+      <TableFixture
+        prices={{
+          m: {
+            current: prices.m.current,
+            upstreams: {
+              upstream: {
+                billing_mode: 'tiered_expr',
+                billing_expr: scheduledExpression.replace(
+                  dateCondition,
+                  condition
+                ),
+              },
+            },
+          },
+        }}
+      />
+    )
+    expect(screen.getByText(`(${condition})`)).toBeVisible()
+    expect(screen.getByText(`!(${condition})`)).toBeVisible()
+  })
+
   it('shows every dollar price inline, including explicit zero cache and audio prices', () => {
     render(<TableFixture prices={prices} />)
     expect(screen.queryAllByText('Model ratio')).toHaveLength(0)
@@ -187,6 +222,73 @@ describe('pricing synchronization', () => {
     expect(copy).toHaveBeenCalledWith(expression)
   })
 
+  it('shows the imported discount next to an expression price', () => {
+    render(
+      <TableFixture
+        prices={{
+          m: {
+            current: {},
+            upstreams: {
+              upstream: {
+                billing_mode: 'tiered_expr',
+                billing_expr: expression,
+                model_ratio: 0.86,
+              },
+            },
+          },
+        }}
+      />
+    )
+    expect(screen.getByText('(14% off)')).toBeVisible()
+  })
+
+  it.each([
+    {
+      name: 'all changed sources only update the discount',
+      formulaChanged: false,
+    },
+    { name: 'another source changes the formula', formulaChanged: true },
+  ])('keeps the right price details when $name', ({ formulaChanged }) => {
+    const current = {
+      billing_mode: 'tiered_expr',
+      billing_expr: expression,
+      model_ratio: 0.7,
+    }
+    render(
+      <TableFixture
+        prices={{
+          m: {
+            current,
+            upstreams: {
+              discount: { ...current, model_ratio: 0.86 },
+              other: formulaChanged
+                ? { ...current, billing_expr: 'tier("base", p * 4 + c * 12)' }
+                : current,
+            },
+          },
+        }}
+      />
+    )
+    const row = within(screen.getByRole('row', { name: /^m\b/ }))
+    expect(row.getByText('(14% off)')).toBeVisible()
+    expect(
+      row.getByRole('checkbox', { name: 'Select price for m from discount' })
+    ).toBeEnabled()
+    const copyButtons = row.queryAllByRole('button', {
+      name: 'Copy billing expression',
+    })
+    if (formulaChanged) {
+      expect(row.getByText('$8')).toBeVisible()
+      expect(row.getByText('$12')).toBeVisible()
+      expect(copyButtons).toHaveLength(2)
+    } else {
+      expect(row.getByText('Same as Local')).toBeVisible()
+      expect(row.queryByText('(30% off)')).not.toBeInTheDocument()
+      expect(row.queryByText('$8')).not.toBeInTheDocument()
+      expect(copyButtons).toHaveLength(0)
+    }
+  })
+
   it('shows every parsed tier and falls back to the full expression when pricing cannot be parsed safely', () => {
     const tiered =
       'len <= 128000 ? tier("base", p * 2 + c * 8 + cr * 0.2) : tier("long", p * 4 + c * 12 + cr * 0.4)'
@@ -210,7 +312,7 @@ describe('pricing synchronization', () => {
       />
     )
     expect(screen.queryByText(tiered)).not.toBeInTheDocument()
-    expect(screen.getByText(/128,000/)).toBeVisible()
+    expect(screen.getByText(/128K/)).toBeVisible()
     expect(screen.getByText('$0.2')).toBeVisible()
     expect(screen.getByText('$0.4')).toBeVisible()
     expect(screen.getByText(custom)).toBeVisible()
@@ -335,18 +437,79 @@ describe('pricing synchronization', () => {
   it.each([
     {
       name: 'unchanged expression mode',
-      current: { billing_mode: 'tiered_expr', billing_expr: 'p * 1' },
+      current: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'p * 1',
+        model_ratio: 0.86,
+      },
       expectedPrice: '$1',
+      currentDiscount: '(14% off)',
+      newDiscount: '(14% off)',
+    },
+    {
+      name: 'an unchanged formula with a new discount',
+      current: {
+        billing_mode: 'tiered_expr',
+        billing_expr: expression,
+        model_ratio: 0.7,
+      },
+      importedRatio: 0.86,
+      newDiscount: '(14% off)',
+    },
+    {
+      name: 'an unchanged formula with an explicitly cleared discount',
+      current: {
+        billing_mode: 'tiered_expr',
+        billing_expr: expression,
+        model_ratio: 0.86,
+      },
+      importedRatio: 1,
+      newDiscount: 'No discount',
+    },
+    {
+      name: 'a changed formula with a new discount',
+      current: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'p * 1',
+        model_ratio: 0.7,
+      },
+      importedRatio: 0.86,
+      expectedPrice: '$1',
+      currentDiscount: '(30% off)',
+      newDiscount: '(14% off)',
     },
     {
       name: 'existing token base price',
       current: { billing_mode: 'ratio', model_ratio: 0.5 },
       expectedPrice: '$1',
     },
+    {
+      name: 'a date window with an unnamed regular price',
+      current: { billing_mode: 'tiered_expr', billing_expr: 'p * 1' },
+      expectedPrice: '$1',
+      importedExpression: scheduledExpression,
+    },
   ])(
-    'uses complete file prices when differences omit $name',
-    async ({ current, expectedPrice }) => {
+    'previews file pricing for $name',
+    async ({
+      current,
+      expectedPrice,
+      importedRatio,
+      currentDiscount,
+      newDiscount,
+      importedExpression = expression,
+    }) => {
       const source = 'CSV/Excel 文件导入'
+      const options = pricingOptions({
+        'billing_setting.billing_mode': JSON.stringify({
+          m: current.billing_mode,
+        }),
+        'billing_setting.billing_expr': JSON.stringify({
+          m: current.billing_expr,
+        }),
+        ModelRatio: JSON.stringify({ m: current.model_ratio }),
+      })
+      const configured = pricingValuesByModel(options).get('m')
       vi.spyOn(api, 'get').mockImplementation(async (url) => ({
         data: {
           success: true,
@@ -354,23 +517,35 @@ describe('pricing synchronization', () => {
             url === '/api/ratio_sync/channels'
               ? []
               : {
-                  entries: [],
+                  entries: [{ model_name: 'm', version: 'v1', configured }],
                   empty_version: 'empty',
-                  options: pricingOptions({}),
+                  options,
                 },
         },
       }))
+      const patch = vi.spyOn(api, 'patch').mockResolvedValue({
+        data: { success: true },
+      })
       vi.spyOn(api, 'post').mockResolvedValue({
         data: {
           success: true,
           data: {
             differences: {
               m: {
-                billing_expr: {
-                  current: current.billing_expr ?? null,
-                  upstreams: { [source]: expression },
-                  confidence: { [source]: true },
-                },
+                ...(current.billing_expr !== importedExpression && {
+                  billing_expr: {
+                    current: current.billing_expr ?? null,
+                    upstreams: { [source]: importedExpression },
+                    confidence: { [source]: true },
+                  },
+                }),
+                ...(importedRatio !== undefined && {
+                  model_ratio: {
+                    current: current.model_ratio,
+                    upstreams: { [source]: importedRatio },
+                    confidence: { [source]: true },
+                  },
+                }),
               },
             },
             prices: {
@@ -379,7 +554,10 @@ describe('pricing synchronization', () => {
                 upstreams: {
                   [source]: {
                     billing_mode: 'tiered_expr',
-                    billing_expr: expression,
+                    billing_expr: importedExpression,
+                    ...(importedRatio === undefined
+                      ? {}
+                      : { model_ratio: importedRatio }),
                   },
                 },
               },
@@ -394,10 +572,18 @@ describe('pricing synchronization', () => {
           mutations: { retry: false },
         },
       })
+      const translations = createInstance()
+      await translations.init({
+        lng: 'en',
+        fallbackLng: 'en',
+        resources: { en: { translation: {} }, zh },
+      })
       const { container } = render(
-        <QueryClientProvider client={client}>
-          <UpstreamRatioSync />
-        </QueryClientProvider>
+        <I18nextProvider i18n={translations}>
+          <QueryClientProvider client={client}>
+            <UpstreamRatioSync />
+          </QueryClientProvider>
+        </I18nextProvider>
       )
       const user = userEvent.setup()
       await waitFor(() =>
@@ -426,18 +612,112 @@ describe('pricing synchronization', () => {
         })
       )
       expect(screen.queryByText('Unset price')).not.toBeInTheDocument()
-      expect(screen.getByText(expectedPrice)).toBeVisible()
-      expect(screen.getByText('$8')).toBeVisible()
+      if (expectedPrice) {
+        expect(screen.getByText(expectedPrice)).toBeVisible()
+        expect(screen.getByText('$8')).toBeVisible()
+        if (importedExpression === scheduledExpression) {
+          expect(screen.getByText('$16')).toBeVisible()
+          expect(screen.getByText('$0.4')).toBeVisible()
+          expect(
+            screen.getByText('10-14 08:00–12-01 08:00 (Asia/Shanghai)')
+          ).toBeVisible()
+          expect(
+            screen.getByText(
+              'Outside these times: 10-14 08:00–12-01 08:00 (Asia/Shanghai)'
+            )
+          ).toBeVisible()
+        }
+      } else {
+        assert(newDiscount)
+        expect(screen.getByText(newDiscount)).toBeVisible()
+        expect(screen.queryByText('Expression pricing')).not.toBeInTheDocument()
+        expect(screen.queryByText('$8')).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: 'Copy billing expression' })
+        ).not.toBeInTheDocument()
+        expect(screen.queryByText(/\(30% off\)/)).not.toBeInTheDocument()
+        if (importedRatio === 1) {
+          expect(screen.queryByText('(14% off)')).not.toBeInTheDocument()
+        }
+      }
       await user.click(screen.getByRole('button', { name: 'Apply Sync' }))
       const preview = screen.getByRole('alertdialog', {
         name: 'Preview price changes',
       })
+      const previewRow = within(preview).getByRole('row', {
+        name: /^CSV\/Excel/,
+      })
+      const [, , before, after] = within(previewRow).getAllByRole('cell')
       expect(within(preview).queryByText(/Unset price/)).not.toBeInTheDocument()
-      expect(
-        within(preview)
-          .getAllByText(/Expression pricing/)
-          .some((element) => element.textContent?.includes('Output: $8'))
-      ).toBe(true)
+      expect(patch).not.toHaveBeenCalled()
+      if (expectedPrice) {
+        expect(within(after).getByText(/Expression pricing/)).toHaveTextContent(
+          'Output: $8'
+        )
+        if (currentDiscount) {
+          expect(within(before).getByText(currentDiscount)).toBeVisible()
+          expect(within(after).getByText(newDiscount)).toBeVisible()
+        }
+        if (importedExpression === scheduledExpression) {
+          expect(after).toHaveTextContent(
+            'Outside these times: 10-14 08:00–12-01 08:00 (Asia/Shanghai)'
+          )
+          expect(after).toHaveTextContent('Output: $16')
+          await act(() => translations.changeLanguage('zh'))
+          expect(after).toHaveTextContent(
+            '10-14 08:00至12-01 08:00以外的时段（Asia/Shanghai）'
+          )
+          await user.click(
+            within(preview).getByRole('button', { name: '确认更改' })
+          )
+          await waitFor(() =>
+            expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+          )
+          expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
+            changes: [
+              {
+                model_name: 'm',
+                expected_version: 'v1',
+                pricing: {
+                  'billing_setting.billing_mode': 'tiered_expr',
+                  'billing_setting.billing_expr': scheduledExpression,
+                },
+              },
+            ],
+          })
+        }
+      } else {
+        expect(before).toBeEmptyDOMElement()
+        expect(after.textContent).toBe(newDiscount)
+        expect(
+          within(preview).queryByText(/Expression pricing/)
+        ).not.toBeInTheDocument()
+        expect(
+          within(preview).queryByText(/Output: \$8/)
+        ).not.toBeInTheDocument()
+        await user.click(
+          within(preview).getByRole('button', { name: 'Confirm Changes' })
+        )
+        await waitFor(() =>
+          expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+        )
+        expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
+          changes: [
+            {
+              model_name: 'm',
+              expected_version: 'v1',
+              pricing: {
+                'billing_setting.billing_mode': 'tiered_expr',
+                'billing_setting.billing_expr': expression,
+                ModelRatio: importedRatio,
+              },
+            },
+          ],
+        })
+        expect(
+          screen.getByText('No upstream price differences found')
+        ).toBeVisible()
+      }
       client.clear()
     }
   )

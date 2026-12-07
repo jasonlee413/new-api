@@ -122,6 +122,14 @@ func asFloat64(value any) (float64, bool) {
 	}
 }
 
+// isDiscountRatio 判断 model_ratio 在表达式计费下是否为有效的折扣系数 (0,1]。
+// 大于 1 的是倍率计费的基础倍率，不能当作折扣带进差异（否则来源侧的 3、15
+// 会被当成 3 折/15 折的反向加价）。
+func isDiscountRatio(value any) bool {
+	ratio, ok := asFloat64(value)
+	return ok && ratio > 0 && ratio <= 1
+}
+
 func normalizeSyncValue(field string, value any) any {
 	if numericPricingSyncFields[field] {
 		if parsed, ok := asFloat64(value); ok {
@@ -173,6 +181,12 @@ func effectivePricingSyncData(data map[string]any) map[string]any {
 			}
 			expressions[name] = strings.TrimSpace(expression)
 			for field := range numericPricingSyncFields {
+				// 表达式计费下 model_ratio 是折扣位（GetTieredModelRatioDiscount），
+				// (0,1] 的折扣属于独立配置，必须保留并参与差异对比；
+				// 其余数值字段被表达式完全覆盖。
+				if field == "model_ratio" && isDiscountRatio(valueMap(result[field])[name]) {
+					continue
+				}
 				delete(valueMap(result[field]), name)
 			}
 			continue
@@ -757,7 +771,8 @@ func buildDifferences(localData map[string]any, successfulChannels []struct {
 			}
 		}
 		for _, ratioType := range pricingSyncFields {
-			if expressionPriority && numericPricingSyncFields[ratioType] {
+			// 表达式计费模型的数值倍率都被表达式覆盖，只有 model_ratio（折扣位）例外
+			if expressionPriority && numericPricingSyncFields[ratioType] && ratioType != "model_ratio" {
 				continue
 			}
 			var localValue any = nil

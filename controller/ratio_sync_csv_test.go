@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
@@ -47,7 +48,7 @@ func TestInjectDiscountClearRows(t *testing.T) {
 			"m-keep":      "tiered_expr", // CSV 折扣 0.8 已产出 → 不动
 			"m-none":      "tiered_expr", // 本地已是 1 → 无需补
 			"m-new":       "tiered_expr", // 本地无记录 → 不补（新增模型）
-			"m-ratio":     "tiered_expr", // 本地倍率计费 → model_ratio 是基础倍率，绝不能清成 1
+			"m-ratio":     "tiered_expr", // 本地倍率计费、文件切成表达式计费 → 旧基础倍率必须重置
 			"gpt-4o-mini": "tiered_expr", // 本地倍率等于内置默认表（0.075）→ 不算折扣，不清
 		},
 		"model_ratio": map[string]float64{"m-keep": 0.8},
@@ -78,10 +79,57 @@ func TestInjectDiscountClearRows(t *testing.T) {
 	assert.False(t, hasNone)
 	_, hasNew := ratios["m-new"]
 	assert.False(t, hasNew)
-	_, hasRatio := ratios["m-ratio"]
-	assert.False(t, hasRatio, "倍率计费模型的基础倍率不应被清成 1")
+	assert.Equal(t, 1.0, ratios["m-ratio"], "文件把模型切成表达式计费后，旧的基础倍率必须重置")
 	_, hasDefault := ratios["gpt-4o-mini"]
 	assert.False(t, hasDefault, "等于内置默认表的倍率不算折扣，不应被清")
+}
+
+// 折扣列决定 model_ratio 是否按文件覆盖：没有折扣列的文件不动本地折扣，
+// 读到折扣列时以文件为准（1 表示无折扣，必须清掉本地旧折扣）。
+func TestCSVDiscountFollowsFileColumn(t *testing.T) {
+	ctx := context.Background()
+	local := func(ratio float64) map[string]any {
+		return map[string]any{
+			"model_ratio":                    map[string]float64{"m": ratio},
+			billing_setting.BillingModeField: map[string]string{"m": billing_setting.BillingModeTieredExpr},
+			billing_setting.BillingExprField: map[string]string{"m": "p*71.2"},
+		}
+	}
+	diffOf := func(csvData string) map[string]map[string]dto.DifferenceItem {
+		rows, discountCol, err := parseCSVRows(strings.NewReader(csvData), ctx)
+		require.NoError(t, err)
+		converted, _, _, _, err := convertRowsToRatioData(rows, map[string]bool{"m": true}, ctx, 1)
+		require.NoError(t, err)
+		if discountCol {
+			injectDiscountClearRows(converted, local(0.86))
+		}
+		return buildDifferences(local(0.86), []struct {
+			name string
+			data map[string]any
+		}{{csvImportChannelName, converted}})
+	}
+
+	t.Run("无折扣列保留本地折扣", func(t *testing.T) {
+		diff := diffOf("\"模型ID\",\"计费单元\",\"说明\",\"标价(元)\",\"单位\"\n" +
+			"m,m_input,输入-默认,71.2,百万 Token\n")
+		_, has := diff["m"]["model_ratio"]
+		assert.False(t, has, "没有折扣列时不应产生折扣差异")
+	})
+
+	t.Run("读到折扣以文件为准", func(t *testing.T) {
+		diff := diffOf("\"模型ID\",\"计费单元\",\"说明\",\"标价(元)\",\"单位\",\"折扣\"\n" +
+			"m,m_input,输入-默认,71.2,百万 Token,0.7\n")
+		require.Contains(t, diff["m"], "model_ratio")
+		assert.Len(t, diff["m"], 1, "公式相同时仍应单独展示折扣差异")
+		assert.InDelta(t, 0.7, diff["m"]["model_ratio"].Upstreams[csvImportChannelName], 1e-9)
+	})
+
+	t.Run("折扣为1清除本地折扣", func(t *testing.T) {
+		diff := diffOf("\"模型ID\",\"计费单元\",\"说明\",\"标价(元)\",\"单位\",\"折扣\"\n" +
+			"m,m_input,输入-默认,71.2,百万 Token,1\n")
+		require.Contains(t, diff["m"], "model_ratio")
+		assert.InDelta(t, 1.0, diff["m"]["model_ratio"].Upstreams[csvImportChannelName], 1e-9)
+	})
 }
 
 func TestParseTimePeriodCondition(t *testing.T) {
@@ -169,12 +217,12 @@ func TestParseTimePeriodCondition(t *testing.T) {
 
 	t.Run("非法时段条件报错", func(t *testing.T) {
 		for _, cond := range []string{
-			"峰时 09:00-12:00（火星时间）",   // 未知时区
-			"峰时 09:00-09:00（北京时间）",   // 起止相同
-			"峰时 25:00-26:00（北京时间）",   // 超出合法时间
-			"峰时 08:00-次日09:00（北京时间）", // 次日标记但结束更晚
+			"峰时 09:00-12:00（火星时间）",      // 未知时区
+			"峰时 09:00-09:00（北京时间）",      // 起止相同
+			"峰时 25:00-26:00（北京时间）",      // 超出合法时间
+			"峰时 08:00-次日09:00（北京时间）",    // 次日标记但结束更晚
 			"峰时 09:00-12:00 额外说明（北京时间）", // 尾部无法识别
-			"09:00-12:00（北京时间）",       // 缺少标签
+			"09:00-12:00（北京时间）",         // 缺少标签
 		} {
 			tp, err := parseTimePeriodCondition(cond)
 			assert.Error(t, err, "cond=%q", cond)

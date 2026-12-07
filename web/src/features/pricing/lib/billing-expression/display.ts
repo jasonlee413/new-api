@@ -48,12 +48,19 @@ export type TimeTokenTier = TokenTier & {
 
 export function flattenBinary(
   node: ExpressionNode,
-  operator: string
+  operator: string,
+  keepTogether?: (node: ExpressionNode) => boolean
 ): ExpressionNode[] {
-  if (node.kind !== 'binary' || node.operator !== operator) return [node]
+  if (
+    node.kind !== 'binary' ||
+    node.operator !== operator ||
+    keepTogether?.(node)
+  ) {
+    return [node]
+  }
   return [
-    ...flattenBinary(node.left, operator),
-    ...flattenBinary(node.right, operator),
+    ...flattenBinary(node.left, operator, keepTogether),
+    ...flattenBinary(node.right, operator, keepTogether),
   ]
 }
 
@@ -99,10 +106,7 @@ function nonnegativePriceLiteral(node: ExpressionNode): number | null {
   return null
 }
 
-type TokenTierBody = Pick<
-  TokenTier,
-  'prices' | 'billingUnit' | 'fixedPrice'
->
+type TokenTierBody = Pick<TokenTier, 'prices' | 'billingUnit' | 'fixedPrice'>
 
 function tokenTierBody(body: ExpressionNode): TokenTierBody | null {
   const prices: TokenTier['prices'] = {}
@@ -284,8 +288,10 @@ function timeTierBranches(
     if (!yes || !no) return null
     return [...yes, ...no]
   }
-  const tiers = readTokenTierChain(node)
-  if (!tiers || path.length === 0) return null
+  if (path.length === 0) return null
+  const flat = readFlatTokenTier(node)
+  const tiers = flat ? [flat] : readTokenTierChain(node)
+  if (!tiers) return null
   const timeDescription = path
     .map(({ condition, matches }) => {
       const source = compiled.source.slice(condition.start, condition.end)

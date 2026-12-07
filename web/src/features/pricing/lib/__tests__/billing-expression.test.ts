@@ -138,6 +138,18 @@ describe('local billing expression evaluation', () => {
       formatBillingCondition(`!(${peakCondition})`, translations.t, 'zh')
     ).toBe('周一至周五 09:00至12:00或14:00至18:00以外的时段（Asia/Shanghai）')
   })
+  test('keeps a date window intact when combined with a weekday condition', async () => {
+    const translations = createInstance()
+    await translations.init({ lng: 'zh', resources: { zh } })
+    const date = 'month("Asia/Shanghai") * 100 + day("Asia/Shanghai")'
+    const minutes = 'hour("Asia/Shanghai") * 60 + minute("Asia/Shanghai")'
+    const window = `(${date} > 1014 || ${date} == 1014 && ${minutes} >= 480) && (${date} < 1201 || ${date} == 1201 && ${minutes} < 510)`
+    const weekdays =
+      'weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5'
+    expect(
+      formatBillingCondition(`${window} && (${weekdays})`, translations.t, 'zh')
+    ).toBe('10-14 08:00至12-01 08:30且周一至周五（Asia/Shanghai）')
+  })
   test.each([
     ['zhCN', 'weekday("UTC") == 1', '周一 (UTC)'],
     ['zhTW', 'weekday("UTC") == 1', '週一 (UTC)'],

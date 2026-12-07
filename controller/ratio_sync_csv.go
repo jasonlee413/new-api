@@ -62,24 +62,24 @@ func tierDisplayPrice(t priceTier) float64 {
 
 // csvDescTypeToVar 说明类型（" - "前缀）→ 计费变量
 var csvDescTypeToVar = map[string]string{
-	"输入":       "p",
-	"文本输入":     "p",
-	"文本输出":     "c",
-	"缓存":       "cr",
-	"缓存读取":     "cr",
+	"输入":        "p",
+	"文本输入":      "p",
+	"文本输出":      "c",
+	"缓存":        "cr",
+	"缓存读取":      "cr",
 	"缓存写入 (5m)": "cc",
-	"缓存写入":     "cc",
+	"缓存写入":      "cc",
 	"缓存写入 (1h)": "cc1h",
-	"图像输入":     "img",
-	"图像输出":     "img_o",
-	"音频输入":     "ai",
-	"音频输出":     "ao",
-	"图像缓存读取":   "cr",
-	"视频缓存读取":   "cr",
-	"音频缓存读取":   "cr",
-	"视频输入":     "p",
-	"视频输出":     "c",
-	"文档输入":     "p",
+	"图像输入":      "img",
+	"图像输出":      "img_o",
+	"音频输入":      "ai",
+	"音频输出":      "ao",
+	"图像缓存读取":    "cr",
+	"视频缓存读取":    "cr",
+	"音频缓存读取":    "cr",
+	"视频输入":      "p",
+	"视频输出":      "c",
+	"文档输入":      "p",
 }
 
 // csvDescTypeSkip 无法映射、直接跳过的说明类型
@@ -231,12 +231,12 @@ var csvWeekdayNames = map[string]int{
 
 // csvTimezoneAliases 说明文字中的时区别名 → IANA 时区
 var csvTimezoneAliases = map[string]string{
-	"北京时间":  "Asia/Shanghai",
-	"北京":    "Asia/Shanghai",
-	"中国标准时间": "Asia/Shanghai",
+	"北京时间":          "Asia/Shanghai",
+	"北京":            "Asia/Shanghai",
+	"中国标准时间":        "Asia/Shanghai",
 	"Asia/Shanghai": "Asia/Shanghai",
-	"UTC+8":   "Asia/Shanghai",
-	"utc+8":   "Asia/Shanghai",
+	"UTC+8":         "Asia/Shanghai",
+	"utc+8":         "Asia/Shanghai",
 }
 
 // parseTimePeriodCondition 从条件文字解析时段条件，
@@ -670,12 +670,12 @@ type csvConvertResult struct {
 
 func newCSVConvertResult() *csvConvertResult {
 	return &csvConvertResult{
-		modelPrices:  make(map[string]float64),
-		modelRatios:  make(map[string]float64),
-		billingModes: make(map[string]string),
-		billingExprs: make(map[string]string),
+		modelPrices:   make(map[string]float64),
+		modelRatios:   make(map[string]float64),
+		billingModes:  make(map[string]string),
+		billingExprs:  make(map[string]string),
 		displayPrices: make(map[string]map[string]any),
-		skipReasons:  make(map[string][]string),
+		skipReasons:   make(map[string][]string),
 	}
 }
 
@@ -1242,19 +1242,20 @@ func convertRowsToRatioData(rows []csvPriceRow, localModels map[string]bool, ctx
 	return converted, result.displayPrices, skippedModels, parseIssues, nil
 }
 
-// injectDiscountClearRows 折扣列语义为全量覆盖：1 表示无折扣。
+// injectDiscountClearRows 折扣列语义为全量覆盖：读到折扣列时以文件值为准，1 表示无折扣。
 // buildTokenPricing 只在折扣 ≠1 时产出 model_ratio，因此本地已配置折扣（≠1）
-// 而 CSV 折扣为 1 的 token 类模型不会产生差异行，旧折扣永远清不掉。
+// 而文件折扣为 1 的 token 类模型不会产生差异行，旧折扣永远清不掉。
 // 这里为这类模型显式补一条 model_ratio=1 的覆盖项，使同步能按表清除旧折扣。
-// 仅限文件表头带折扣列时由调用方触发；且只处理本地已是表达式计费的模型——
-// 倍率计费模型的 model_ratio 是基础倍率（含内置默认表），不是折扣，清成 1 会破坏定价。
+// 仅限文件表头带折扣列时由调用方触发；没有折扣列的文件不产生任何 model_ratio 差异，
+// 本地折扣保持原样。
+// 只处理文件把该模型判定为表达式计费的模型：此时 model_ratio 是折扣位，
+// 旧的倍率计费基础倍率或旧折扣都必须按文件重置。
 func injectDiscountClearRows(converted map[string]any, localData map[string]any) {
 	modes, ok := converted[billing_setting.BillingModeField].(map[string]string)
 	if !ok || len(modes) == 0 {
 		return
 	}
 	localRatios := valueMap(localData["model_ratio"])
-	localModes := valueMap(localData[billing_setting.BillingModeField])
 	defaultRatios := ratio_setting.GetDefaultModelRatioMap()
 	var ratios map[string]float64
 	if existing, ok := converted["model_ratio"].(map[string]float64); ok {
@@ -1263,9 +1264,6 @@ func injectDiscountClearRows(converted map[string]any, localData map[string]any)
 	for modelID := range modes {
 		if _, has := ratios[modelID]; has {
 			continue // 折扣 ≠1 已正常产出
-		}
-		if mode, _ := localModes[modelID].(string); mode != billing_setting.BillingModeTieredExpr {
-			continue // 本地非表达式计费：model_ratio 是基础倍率而非折扣
 		}
 		local, exists := localRatios[modelID]
 		if !exists {

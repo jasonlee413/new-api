@@ -30,6 +30,7 @@ import {
   splitBillingExprAndRequestRules,
   type TierCondition,
 } from '@/features/pricing/lib/billing-expr'
+import { formatBillingCondition } from '@/features/pricing/lib/billing-expression/condition-display'
 import { tryParseVisualConfig } from '@/features/pricing/lib/tier-expr'
 
 import type { PricingSyncValues } from '../types'
@@ -77,6 +78,44 @@ export function getSyncPriceKind(
   return 'unset'
 }
 
+export function getSyncPriceDiscount(
+  values?: PricingSyncValues
+): number | undefined {
+  const ratio = values?.model_ratio
+  if (
+    getSyncPriceKind(values) === 'expression' &&
+    typeof ratio === 'number' &&
+    ratio > 0 &&
+    ratio <= 1
+  ) {
+    return ratio
+  }
+}
+
+export function getSyncedPriceDiscount(
+  current: PricingSyncValues,
+  selected: PricingSyncValues
+): number | undefined {
+  if (getSyncPriceKind(selected) !== 'expression') return undefined
+  return getSyncPriceDiscount(selected) ?? getSyncPriceDiscount(current)
+}
+
+export function isDiscountOnlyChange(
+  current: PricingSyncValues,
+  selected: PricingSyncValues
+): boolean {
+  if (getSyncPriceKind(current) !== 'expression') return false
+  const selectedDiscount = getSyncPriceDiscount(selected)
+  if (selectedDiscount === undefined) return false
+  const currentDiscount = getSyncPriceDiscount(current) ?? 1
+  if (Math.abs(currentDiscount - selectedDiscount) < 1e-9) return false
+  const currentWithoutDiscount = { ...current }
+  const selectedWithoutDiscount = { ...selected }
+  delete currentWithoutDiscount.model_ratio
+  delete selectedWithoutDiscount.model_ratio
+  return sameSyncPrice(currentWithoutDiscount, selectedWithoutDiscount)
+}
+
 export function sameSyncPrice(
   left: PricingSyncValues,
   right: PricingSyncValues
@@ -120,9 +159,7 @@ export function getSyncPriceLines(
   }
   if (getSyncPriceKind(values) !== 'token') return []
   const input = Number(values.model_ratio) * 2
-  const lines = [
-    { label: t('Input'), value: formatSyncPrice(input, currency) },
-  ]
+  const lines = [{ label: t('Input'), value: formatSyncPrice(input, currency) }]
   const multipliers = [
     ['completion_ratio', t('Output')],
     ['cache_ratio', t('Cache Read')],
@@ -157,11 +194,16 @@ function syncTierPriceLines(
     if (field.tierField == null) return []
     const value = Number(tier[field.tierField])
     if (!Number.isFinite(value)) return []
-    return [{ label: t(field.shortLabel), value: formatSyncPrice(value, currency) }]
+    return [
+      { label: t(field.shortLabel), value: formatSyncPrice(value, currency) },
+    ]
   })
   if (lines.length === 0 && typeof tier.fixedPrice === 'number') {
     return [
-      { label: t('Per-request'), value: formatSyncPrice(tier.fixedPrice, currency) },
+      {
+        label: t('Per-request'),
+        value: formatSyncPrice(tier.fixedPrice, currency),
+      },
     ]
   }
   return lines
@@ -170,16 +212,20 @@ function syncTierPriceLines(
 export function getSyncExpressionPricing(
   expression: string,
   t: (key: string) => string,
-  currency: PricingCurrency = USD_PRICING_CURRENCY
+  currency: PricingCurrency = USD_PRICING_CURRENCY,
+  locale = 'en'
 ) {
-  const { billingExpr, requestRuleExpr } = splitBillingExprAndRequestRules(expression)
+  const { billingExpr, requestRuleExpr } =
+    splitBillingExprAndRequestRules(expression)
   const config = tryParseVisualConfig(billingExpr)
   const priceFields = BILLING_PRICING_VARS.filter((field) => field.tierField)
   if (config) {
     // Do not turn malformed or overflowing upstream numbers into free prices.
     const body = billingExpr.replaceAll(/"(?:\\.|[^"\\])*"/g, '')
     for (const match of body.matchAll(/\*\s*([+\-\d.eE]+)/g)) {
-      if (!Number.isFinite(Number(match[1])) || Number(match[1]) < 0) return null
+      if (!Number.isFinite(Number(match[1])) || Number(match[1]) < 0) {
+        return null
+      }
     }
     const fields = priceFields.filter((field) =>
       new RegExp(`\\b${field.key}\\s*\\*`).test(body)
@@ -213,7 +259,10 @@ export function getSyncExpressionPricing(
     requestRuleExpr,
     tiers: tiers.map((tier) => ({
       label: tier.label,
-      condition: formatConditionSummary(tier.conditions, t),
+      condition: tier.conditionText
+        ? (formatBillingCondition(tier.conditionText, t, locale) ??
+          t(tier.conditionText))
+        : formatConditionSummary(tier.conditions, t),
       lines: syncTierPriceLines(tier, parsedFields, t, currency),
     })),
   }
@@ -222,20 +271,30 @@ export function getSyncExpressionPricing(
 export function describeSyncPrice(
   values: PricingSyncValues,
   t: (key: string) => string,
-  currency: PricingCurrency = USD_PRICING_CURRENCY
+  currency: PricingCurrency = USD_PRICING_CURRENCY,
+  locale = 'en'
 ): string {
   const kind = getSyncPriceKind(values)
   if (kind === 'expression') {
-    const parsed = getSyncExpressionPricing(String(values.billing_expr), t, currency)
+    const parsed = getSyncExpressionPricing(
+      String(values.billing_expr),
+      t,
+      currency,
+      locale
+    )
     if (parsed) {
       return [
         t('Expression pricing'),
         `${currency.label} / ${t('1M token')}`,
         ...parsed.tiers.flatMap((tier) => [
-          ...(parsed.tiers.length > 1 ? [tier.condition || tier.label || t('Default')] : []),
+          ...(parsed.tiers.length > 1
+            ? [tier.condition || tier.label || t('Default')]
+            : []),
           ...tier.lines.map((line) => `${line.label}: ${line.value}`),
         ]),
-        ...(parsed.requestRuleExpr ? [`${t('Includes request rules')}: ${parsed.requestRuleExpr}`] : []),
+        ...(parsed.requestRuleExpr
+          ? [`${t('Includes request rules')}: ${parsed.requestRuleExpr}`]
+          : []),
       ].join('\n')
     }
     return `${t('Expression pricing')}\n${values.billing_expr}`

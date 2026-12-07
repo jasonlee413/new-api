@@ -130,6 +130,126 @@ function describeTimeRange(
   return { text, kind, timezone: first.timezone }
 }
 
+// The spreadsheet importer encodes dates as month*100+day and times as hour*60+minute.
+function readCalendarComparison(
+  node: ExpressionNode,
+  operator: string,
+  unit: 'date' | 'clock'
+): { value: number; timezone: string } | null {
+  if (
+    node.kind !== 'binary' ||
+    node.operator !== operator ||
+    node.right.kind !== 'literal' ||
+    typeof node.right.value !== 'number' ||
+    !Number.isInteger(node.right.value) ||
+    node.left.kind !== 'binary' ||
+    node.left.operator !== '+'
+  ) {
+    return null
+  }
+
+  const { left: scaled, right: minor } = node.left
+  if (scaled.kind !== 'binary' || scaled.operator !== '*') return null
+  const { left: major, right: factor } = scaled
+  if (
+    factor.kind !== 'literal' ||
+    factor.value !== (unit === 'date' ? 100 : 60) ||
+    major.kind !== 'call' ||
+    major.name !== (unit === 'date' ? 'month' : 'hour') ||
+    minor.kind !== 'call' ||
+    minor.name !== (unit === 'date' ? 'day' : 'minute')
+  ) {
+    return null
+  }
+  const [zone] = major.args
+  const [minorZone] = minor.args
+  if (
+    zone?.kind !== 'literal' ||
+    typeof zone.value !== 'string' ||
+    minorZone?.kind !== 'literal' ||
+    minorZone.value !== zone.value
+  ) {
+    return null
+  }
+  return { value: node.right.value, timezone: zone.value.trim() || 'UTC' }
+}
+
+function readDateWindowEdge(
+  node: ExpressionNode,
+  start: boolean
+): { timezone: string; date: number; minutes: number } | null {
+  if (
+    node.kind !== 'binary' ||
+    node.operator !== '||' ||
+    node.right.kind !== 'binary' ||
+    node.right.operator !== '&&'
+  ) {
+    return null
+  }
+
+  const date = readCalendarComparison(node.left, start ? '>' : '<', 'date')
+  const sameDay = readCalendarComparison(node.right.left, '==', 'date')
+  const time = readCalendarComparison(
+    node.right.right,
+    start ? '>=' : '<',
+    'clock'
+  )
+  if (
+    !date ||
+    !sameDay ||
+    !time ||
+    date.value !== sameDay.value ||
+    date.timezone !== sameDay.timezone ||
+    date.timezone !== time.timezone
+  ) {
+    return null
+  }
+
+  const month = Math.floor(date.value / 100)
+  const day = date.value % 100
+  const lastDay = new Date(Date.UTC(2000, month, 0)).getUTCDate()
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > lastDay ||
+    time.value < 0 ||
+    time.value >= 1440
+  ) {
+    return null
+  }
+  return { timezone: date.timezone, date: date.value, minutes: time.value }
+}
+
+function readDateWindow(node: ExpressionNode) {
+  if (node.kind !== 'binary' || node.operator !== '&&') return null
+  const start = readDateWindowEdge(node.left, true)
+  const end = readDateWindowEdge(node.right, false)
+  if (
+    !start ||
+    !end ||
+    start.timezone !== end.timezone ||
+    start.date > end.date ||
+    (start.date === end.date && start.minutes >= end.minutes)
+  ) {
+    return null
+  }
+  return { start, end }
+}
+
+function formatDateWindowEdge(edge: { date: number; minutes: number }): string {
+  const parts = [
+    Math.floor(edge.date / 100),
+    edge.date % 100,
+    Math.floor(edge.minutes / 60),
+    edge.minutes % 60,
+  ]
+  const [month, day, hour, minute] = parts.map((part) =>
+    String(part).padStart(2, '0')
+  )
+  return `${month}-${day} ${hour}:${minute}`
+}
+
 function describeBillingCondition(
   node: ExpressionNode,
   t: Translate,
@@ -171,7 +291,22 @@ function describeBillingCondition(
   if (node.kind !== 'binary' || !['&&', '||'].includes(node.operator)) {
     return null
   }
-  const nodes = flattenBinary(node, node.operator)
+  const window = readDateWindow(node)
+  if (window) {
+    return {
+      text: t('{{start}}–{{end}}', {
+        start: formatDateWindowEdge(window.start),
+        end: formatDateWindowEdge(window.end),
+      }),
+      kind: 'combined',
+      timezone: window.start.timezone,
+    }
+  }
+  const nodes = flattenBinary(
+    node,
+    node.operator,
+    (part) => readDateWindow(part) !== null
+  )
   const parts: Description[] = []
   if (node.operator === '&&') {
     const ranges = new Map<string, TimeComparison[]>()
