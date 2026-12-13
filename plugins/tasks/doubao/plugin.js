@@ -14,6 +14,8 @@ const VIDEO_MODELS = {
   "doubao-seedance-2-0-fast-260128": { resolutions: ["480p", "720p"], maxDuration: 15, videoInput: true },
   "doubao-seedance-2-0-mini-260615": { resolutions: ["480p", "720p"], maxDuration: 15, videoInput: true },
   "doubao-seedance-2-5-260628": { resolutions: ["480p", "720p", "1080p"], maxDuration: 30, videoInput: true },
+  // 2.5 flash follows its family until the Ark model list states its own tiers.
+  "doubao-seedance-2-5-flash-261115": { resolutions: ["480p", "720p", "1080p"], maxDuration: 30, videoInput: true },
 };
 // Every Ark resolution tier; an endpoint ID reached through channel mapping
 // without a declared profile keeps them all and the longest Seedance duration.
@@ -26,6 +28,23 @@ const DEFAULT_VIDEO_PROFILE = { resolutions: SEEDANCE_RESOLUTIONS, maxDuration: 
 // reference and were confirmed by live 400s; background marks the models whose
 // documented transparency combination rules are enforced locally.
 const IMAGE_MODELS = {
+  // 5.5 is not covered by the captured per-model support lists yet, so it keeps
+  // the documented-option superset the default profile already uses: every
+  // preset, the widest pixel range and every optional feature. Options Ark does
+  // not serve are rejected upstream; tighten this profile once the 5.5 support
+  // lists are confirmed.
+  "doubao-seedream-5-5-261028": {
+    presets: ["1K", "1.5K", "2K", "3K", "4K"],
+    minPixels: 921600,
+    maxPixels: 16777216,
+    maxReferenceImages: 14,
+    sequential: true,
+    layers: true,
+    outputFormat: true,
+    background: true,
+    tools: true,
+    fastPromptMode: true,
+  },
   "doubao-seedream-5-0-pro-260628": {
     presets: ["1K", "1.5K", "2K"],
     minPixels: 921600,
@@ -303,7 +322,7 @@ export const meta = {
     en: "Volcengine Doubao Seedance video generation and Seedream image generation",
     zh: "火山引擎豆包 Seedance 视频生成与 Seedream 图片生成",
   },
-  version: "1.3.0",
+  version: "1.3.1",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
   models: Object.keys(VIDEO_MODELS).concat(Object.keys(IMAGE_MODELS)),

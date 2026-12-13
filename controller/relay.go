@@ -462,13 +462,23 @@ func RelayTask(c *gin.Context) {
 	presentTaskSubmission(c, outcome)
 }
 
-// executeTaskSubmission owns the retry, billing, and persistence lifecycle.
-// It deliberately performs no client response writes so JSON and protocol
-// presenters share the same durable task barrier. Its cancellation semantics
-// come from c.Request.Context: native task endpoints use the client context,
-// while the Responses bridge supplies an independently bounded context.
+// executeTaskSubmission runs submission before the presenter writes the response.
+// Native task endpoints use the client context; protocol bridges may supply an
+// independently bounded context.
 func executeTaskSubmission(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*taskSubmissionOutcome, *taskdto.TaskError) {
-	return executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
+	outcome, taskErr := executeTaskSubmissionWith(c, relayInfo, relay.RelayTaskSubmit)
+	id := c.GetString(common.UpstreamRequestIdKey)
+	if id == "" {
+		return outcome, taskErr
+	}
+	_, pinnedPlugin := c.Get(pluginruntime.ContextKeyPinnedPlugin)
+	_, pinnedRoute := c.Get(pluginruntime.ContextKeyPinnedRoute)
+	_, pinnedEndpoint := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
+	if pinnedPlugin || pinnedRoute || pinnedEndpoint {
+		c.Header(common.UpstreamRequestIdKey, id)
+		c.Writer.Header().Add("Access-Control-Expose-Headers", common.UpstreamRequestIdKey)
+	}
+	return outcome, taskErr
 }
 
 type taskSubmitAttempt func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *taskdto.TaskError)
@@ -506,6 +516,8 @@ func executeTaskSubmissionWith(
 	}
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		// A retry can fail before reaching the HTTP relay.
+		c.Set(common.UpstreamRequestIdKey, "")
 		stage = "select_channel"
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("before_attempt", retryParam.GetRetry()+1)

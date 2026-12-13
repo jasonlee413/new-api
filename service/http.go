@@ -23,18 +23,40 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 	}
 }
 
-// ShouldCopyUpstreamHeader checks whether a given upstream response header
-// should be copied to the client response. It returns false for Content-Length
-// (managed separately) and X-Oneapi-Request-Id (to preserve the local instance
-// ID). When the upstream header is X-Oneapi-Request-Id, the value is captured
-// into the Gin context for later logging.
+// CaptureUpstreamRequestID records the first recognized request ID from an
+// upstream HTTP response. Prefer the immediate gateway's ID when it is present.
+func CaptureUpstreamRequestID(c *gin.Context, headers http.Header) {
+	for _, name := range [...]string{
+		common.RequestIdKey, "X-Request-Id", "Request-Id", "X-Amzn-RequestId", "Apim-Request-Id",
+	} {
+		if id := upstreamRequestIDForLog(headers.Get(name)); id != "" {
+			c.Set(common.UpstreamRequestIdKey, id)
+			return
+		}
+	}
+}
+
+func upstreamRequestIDForLog(value string) string {
+	id := strings.TrimSpace(value)
+	// Keep IDs searchable as received; an oversized value cannot fit in the log column.
+	if len(id) > 128 {
+		return ""
+	}
+	return id
+}
+
+// ShouldCopyUpstreamHeader skips Content-Length (managed separately) and
+// X-Oneapi-Request-Id (to preserve the local instance's ID). Copy-only paths
+// can still capture a valid X-Oneapi-Request-Id for their logs.
 func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
 	if strings.EqualFold(k, "Content-Length") {
 		return false
 	}
 	if strings.EqualFold(k, common.RequestIdKey) {
 		if c != nil && len(v) > 0 {
-			c.Set(common.UpstreamRequestIdKey, v[0])
+			if id := upstreamRequestIDForLog(v[0]); id != "" {
+				c.Set(common.UpstreamRequestIdKey, id)
+			}
 		}
 		return false
 	}

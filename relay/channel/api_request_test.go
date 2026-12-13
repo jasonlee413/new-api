@@ -4,13 +4,82 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDoRequestCapturesUpstreamRequestID(t *testing.T) {
+	service.InitHttpClient()
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+	const localID = "local-request"
+
+	tests := []struct {
+		name    string
+		headers map[string]string
+		status  int
+		want    string
+	}{
+		{"prefers immediate gateway ID", map[string]string{common.RequestIdKey: "gateway-id", "x-request-id": "provider-id"}, http.StatusOK, "gateway-id"},
+		{"captures successful response", map[string]string{"x-request-id": "provider-id"}, http.StatusOK, "provider-id"},
+		{"captures upstream errors", map[string]string{"request-id": "rate-limited-id"}, http.StatusTooManyRequests, "rate-limited-id"},
+		{"captures AWS ID", map[string]string{"x-amzn-requestid": "aws-id"}, http.StatusOK, "aws-id"},
+		{"captures Azure ID", map[string]string{"apim-request-id": "azure-id"}, http.StatusOK, "azure-id"},
+		{"ignores blank gateway ID", map[string]string{common.RequestIdKey: " ", "x-request-id": "provider-id"}, http.StatusOK, "provider-id"},
+		{"ignores oversized gateway ID", map[string]string{common.RequestIdKey: strings.Repeat("a", 129), "request-id": "fallback-id"}, http.StatusOK, "fallback-id"},
+		{"drops previous attempt ID without a recognized header", map[string]string{"traceparent": "not-a-request-id"}, http.StatusOK, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for name, value := range tc.headers {
+					w.Header().Set(name, value)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer upstream.Close()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/relay", nil)
+			c.Set(common.UpstreamRequestIdKey, "previous-attempt-id")
+			c.Header(common.RequestIdKey, localID)
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, strings.NewReader("{}"))
+			require.NoError(t, err)
+
+			resp, err := doRequest(c, req, info)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tc.status, resp.StatusCode)
+			assert.Equal(t, tc.want, c.GetString(common.UpstreamRequestIdKey))
+
+			service.IOCopyBytesGracefully(c, resp, nil)
+			assert.Equal(t, tc.want, c.GetString(common.UpstreamRequestIdKey))
+			assert.Equal(t, localID, recorder.Header().Get(common.RequestIdKey))
+		})
+	}
+
+	t.Run("drops previous attempt ID when there is no response", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/relay", nil)
+		c.Set(common.UpstreamRequestIdKey, "previous-attempt-id")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1/", strings.NewReader("{}"))
+		require.NoError(t, err)
+
+		resp, err := doRequest(c, req, info)
+		require.Error(t, err)
+		assert.Nil(t, resp)
+		assert.Empty(t, c.GetString(common.UpstreamRequestIdKey))
+	})
+}
 
 func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	recorder := httptest.NewRecorder()

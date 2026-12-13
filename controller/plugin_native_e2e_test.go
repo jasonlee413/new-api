@@ -107,6 +107,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/kling/v1/videos/text2video":
 			submitCalls.Add(1)
+			w.Header().Set(common.RequestIdKey, "upstream-submit-request")
 			body, readErr := io.ReadAll(r.Body)
 			if !assert.NoError(t, readErr) {
 				http.Error(w, "read request", http.StatusInternalServerError)
@@ -181,7 +182,12 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 		},
 	}
 
-	outcome, taskErr := executeTaskSubmissionWith(submitContext, relayInfo, relay.RelayTaskSubmit)
+	middleware.RequestId()(submitContext)
+	localRequestID := submitRecorder.Header().Get(common.RequestIdKey)
+	require.NotEmpty(t, localRequestID)
+	submitRecorder.Header().Set("Access-Control-Expose-Headers", "X-Existing-Header")
+
+	outcome, taskErr := executeTaskSubmission(submitContext, relayInfo)
 	require.Nil(t, taskErr)
 	require.NotNil(t, outcome)
 	require.Equal(t, []string{"reserve", "settle"}, billing.events)
@@ -189,6 +195,10 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 
 	presentTaskSubmission(submitContext, outcome)
 	require.Equal(t, http.StatusOK, submitRecorder.Code)
+	responseHeaders := submitRecorder.Result().Header
+	assert.Equal(t, localRequestID, responseHeaders.Get(common.RequestIdKey))
+	assert.Equal(t, "upstream-submit-request", responseHeaders.Get(common.UpstreamRequestIdKey))
+	assert.Equal(t, []string{"X-Existing-Header", common.UpstreamRequestIdKey}, responseHeaders.Values("Access-Control-Expose-Headers"))
 	assert.Contains(t, submitRecorder.Body.String(), `"task_id":"task_kling_public"`)
 	assert.NotContains(t, submitRecorder.Body.String(), "kling-private-1")
 	assert.Equal(t, int32(1), submitCalls.Load())
@@ -237,6 +247,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 
 	require.True(t, queryContext.IsAborted())
 	require.Equal(t, http.StatusOK, queryRecorder.Code)
+	assert.Empty(t, queryRecorder.Result().Header.Get(common.UpstreamRequestIdKey))
 	assert.Contains(t, queryRecorder.Body.String(), `"task_id":"task_kling_public"`)
 	assert.Contains(t, queryRecorder.Body.String(), `"task_status":"succeed"`)
 	assert.NotContains(t, queryRecorder.Body.String(), "kling-private-1")
